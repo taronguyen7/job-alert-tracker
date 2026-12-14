@@ -4,7 +4,11 @@ import urllib.request
 import urllib.error
 import re
 import time
+import os
+import smtplib
+import ssl
 
+from email.message import EmailMessage
 from html import unescape
 from html.parser import HTMLParser
 from datetime import datetime, timezone, timedelta
@@ -62,9 +66,7 @@ def fetch_json(url):
         try:
             request = urllib.request.Request(
                 url,
-                headers={
-                    "User-Agent": "JobAlertTracker/1.0"
-                }
+                headers={"User-Agent": "JobAlertTracker/1.0"}
             )
 
             with urllib.request.urlopen(
@@ -436,8 +438,6 @@ def score_job(job):
 
     score = min(score, 100)
 
-    # A job can qualify through its title OR description.
-
     if direct_hits:
         match_type = "TITLE MATCH"
 
@@ -512,6 +512,80 @@ def parse_date(value):
 
 
 # ==========================================
+# EMAIL NOTIFICATIONS
+# ==========================================
+
+def send_email(jobs):
+    sender = os.environ["EMAIL_ADDRESS"]
+    password = os.environ["EMAIL_PASSWORD"]
+    recipient = os.environ["EMAIL_RECIPIENT"]
+
+    message = EmailMessage()
+
+    message["Subject"] = (
+        f"Job Alert Tracker - {len(jobs)} "
+        f"Newly Detected Matching Jobs"
+    )
+
+    message["From"] = sender
+    message["To"] = recipient
+
+    lines = [
+        "YOUR JOB ALERT TRACKER",
+        "",
+        f"Found {len(jobs)} matching jobs not previously emailed.",
+        "These jobs may have been posted before today.",
+        "",
+        "=" * 60,
+        ""
+    ]
+
+    for index, job in enumerate(jobs, start=1):
+
+        published_date = parse_date(job["published_at"])
+
+        if published_date:
+            age = (now - published_date).days
+            posted = published_date.strftime("%b %d, %Y")
+            age_text = f"{age} days"
+        else:
+            posted = "Unavailable"
+            age_text = "Unknown"
+
+        lines.extend([
+            f"{index}. {job['title']}",
+            f"Company: {job['company']}",
+            f"Location: {job['location']}",
+            f"Posted: {posted}",
+            f"Date source: {job['date_source']}",
+            f"Posting age: {age_text}",
+            f"Relevance: {job['score']}/100",
+            f"Category: {job['category']}",
+            f"Match type: {job['match_type']}",
+            f"Keywords: {', '.join(job['matched_keywords'])}",
+            "",
+            f"Apply: {job['url']}",
+            "",
+            "-" * 60,
+            ""
+        ])
+
+    message.set_content("\n".join(lines))
+
+    with smtplib.SMTP_SSL(
+        "smtp.gmail.com",
+        465,
+        context=ssl.create_default_context(),
+        timeout=30
+    ) as server:
+
+        server.login(sender, password)
+        server.send_message(message)
+
+    print(f"Email sent successfully with {len(jobs)} jobs.")
+
+
+# ==========================================
 # MAIN TRACKER
 # ==========================================
 
@@ -566,7 +640,8 @@ for company in companies:
             if key not in seen_jobs:
                 seen_jobs[key] = {
                     "first_seen": now.isoformat(),
-                    "published_at": published
+                    "published_at": published,
+                    "notified_at": None
                 }
 
                 status = "FIRST DETECTED"
@@ -577,8 +652,13 @@ for company in companies:
                 if published_date is not None:
                     seen_jobs[key]["published_at"] = published
 
+                seen_jobs[key].setdefault(
+                    "notified_at", None
+                )
+
             job["company"] = company["name"]
             job["status"] = status
+            job["history_key"] = key
             job["first_seen"] = seen_jobs[key]["first_seen"]
 
             job.update(relevance)
@@ -602,14 +682,6 @@ for company in companies:
 
 
 # ==========================================
-# SAVE JOB HISTORY
-# ==========================================
-
-with open("seen_jobs.json", "w") as f:
-    json.dump(seen_jobs, f, indent=2)
-
-
-# ==========================================
 # SORT RESULTS
 # ==========================================
 
@@ -622,6 +694,61 @@ undated_review.sort(
     key=lambda job: job["score"],
     reverse=True
 )
+
+
+# ==========================================
+# FIND JOBS NOT PREVIOUSLY EMAILED
+# ==========================================
+
+pending_notifications = []
+pending_keys = set()
+
+for job in matches:
+    key = job["history_key"]
+
+    if (
+        not seen_jobs[key].get("notified_at")
+        and key not in pending_keys
+    ):
+        pending_notifications.append(job)
+        pending_keys.add(key)
+
+
+# ==========================================
+# SEND EMAIL
+# ==========================================
+
+email_error = None
+emails_sent = 0
+
+if pending_notifications:
+
+    try:
+        send_email(pending_notifications)
+
+        for job in pending_notifications:
+            key = job["history_key"]
+
+            seen_jobs[key]["notified_at"] = (
+                datetime.now(timezone.utc).isoformat()
+            )
+
+        emails_sent = 1
+
+    except Exception as error:
+        email_error = error
+        print(f"Email delivery failed: {error}")
+
+else:
+    print("\nNo new matching jobs to email.")
+
+
+# ==========================================
+# SAVE JOB HISTORY
+# ==========================================
+
+with open("seen_jobs.json", "w") as f:
+    json.dump(seen_jobs, f, indent=2)
 
 
 # ==========================================
@@ -660,6 +787,12 @@ def display_job(job, date_verified=True):
     )
 
     print(f"APPLICATION: {job['url']}")
+
+    notified = seen_jobs[job["history_key"]].get(
+        "notified_at"
+    )
+
+    print(f"EMAILED: {'Yes' if notified else 'No'}")
 
 
 # ==========================================
@@ -714,5 +847,15 @@ print(f"Recent relevant jobs: {len(matches)}")
 print(f"Newly detected recent jobs: {new_matches}")
 print(f"Jobs requiring date review: {len(undated_review)}")
 print(f"Total saved job records: {len(seen_jobs)}")
+print(f"Jobs pending email this run: {len(pending_notifications)}")
+print(f"Emails successfully sent: {emails_sent}")
+
+if email_error:
+    print("EMAIL STATUS: FAILED - Will retry on a future run.")
+else:
+    print("EMAIL STATUS: OK")
 
 print("=" * 60)
+
+if email_error:
+    raise RuntimeError("Job alert email delivery failed.")
