@@ -6,6 +6,7 @@ from html import unescape
 from datetime import datetime, timezone, timedelta
 from html.parser import HTMLParser
 
+
 # ==========================================
 # LOAD CONFIGURATION
 # ==========================================
@@ -23,7 +24,8 @@ except FileNotFoundError:
     seen_jobs = {}
 
 now = datetime.now(timezone.utc)
-cutoff = now - timedelta(days=14)
+cutoff = now - timedelta(days=30)
+MIN_SCORE = 40
 
 
 # ==========================================
@@ -44,8 +46,8 @@ class HTMLTextParser(HTMLParser):
 
 def clean_html(value):
     parser = HTMLTextParser()
-    parser.feed(value or "")
-    return unescape(" ".join(parser.parts))
+    parser.feed(unescape(value or ""))
+    return " ".join(parser.parts)
 
 
 # ==========================================
@@ -95,7 +97,8 @@ def get_jobs(company):
 
         for job in fetch_json(url)["jobs"]:
             description = (
-                job.get("descriptionHtml")
+                job.get("descriptionPlain")
+                or job.get("descriptionHtml")
                 or job.get("description")
                 or ""
             )
@@ -126,10 +129,16 @@ def get_jobs(company):
                 if timestamp else None
             )
 
-            description = " ".join([
-                job.get("descriptionPlain", ""),
-                job.get("additional", "")
-            ])
+            description_parts = [
+                job.get("descriptionPlain") or "",
+                job.get("additionalPlain") or job.get("additional") or ""
+            ]
+
+            for section in job.get("lists", []):
+                description_parts.append(section.get("text") or "")
+                description_parts.append(section.get("content") or "")
+
+            description = " ".join(description_parts)
 
             jobs.append({
                 "id": job["id"],
@@ -242,6 +251,7 @@ COMMUNICATION_KEYWORDS = [
 
 EXCLUDED_TITLE_KEYWORDS = [
     "senior",
+    "sr",
     "staff",
     "principal",
     "director",
@@ -256,6 +266,20 @@ EXCLUDED_TITLE_KEYWORDS = [
 
 
 # ==========================================
+# KEYWORD MATCHING
+# ==========================================
+
+def contains_keyword(text, keyword):
+    pattern = (
+        r"(?<!\w)"
+        + re.escape(keyword.lower())
+        + r"(?!\w)"
+    )
+
+    return bool(re.search(pattern, text.lower()))
+
+
+# ==========================================
 # RELEVANCE SCORING
 # ==========================================
 
@@ -265,51 +289,45 @@ def score_job(job):
 
     combined = f"{title} {description}"
 
-    if any(word in title for word in EXCLUDED_TITLE_KEYWORDS):
-        return 0, [], "Excluded"
+    if any(
+        contains_keyword(title, word)
+        for word in EXCLUDED_TITLE_KEYWORDS
+    ):
+        return 0, [], "EXCLUDED"
 
     matched = []
 
     title_hits = [
         word for word in TITLE_KEYWORDS
-        if word in title
+        if contains_keyword(title, word)
     ]
 
     technical_hits = [
         word for word in TECHNICAL_KEYWORDS
-        if word in combined
+        if contains_keyword(combined, word)
     ]
 
     analytical_hits = [
         word for word in ANALYTICAL_KEYWORDS
-        if word in combined
+        if contains_keyword(combined, word)
     ]
 
     business_hits = [
         word for word in BUSINESS_KEYWORDS
-        if word in combined
+        if contains_keyword(combined, word)
     ]
 
     communication_hits = [
         word for word in COMMUNICATION_KEYWORDS
-        if word in combined
+        if contains_keyword(combined, word)
     ]
 
     score = 0
 
-    # Relevant job title
     score += min(len(title_hits) * 5, 20)
-
-    # Technical tools and analytical skills
     score += min(len(technical_hits) * 4, 24)
-
-    # Analytical responsibilities
     score += min(len(analytical_hits) * 4, 24)
-
-    # Business and marketing relevance
     score += min(len(business_hits) * 3, 18)
-
-    # Communication and business decision-making
     score += min(len(communication_hits) * 3, 14)
 
     matched.extend(title_hits)
@@ -324,6 +342,8 @@ def score_job(job):
         category = "STRONG MATCH"
     elif score >= 60:
         category = "POTENTIAL MATCH"
+    elif score >= 40:
+        category = "REVIEW MATCH"
     else:
         category = "LOW MATCH"
 
@@ -347,7 +367,14 @@ def matches_location(job):
 # MAIN TRACKER
 # ==========================================
 
+undated_review = []
 matches = []
+
+total_jobs = 0
+successful_companies = 0
+failed_companies = 0
+older_jobs = 0
+low_matches = 0
 
 for company in companies:
     print(f"\nChecking {company['name']}...")
@@ -355,45 +382,48 @@ for company in companies:
     try:
         jobs = get_jobs(company)
 
+        total_jobs += len(jobs)
+        successful_companies += 1
+
+        print(f"Retrieved {len(jobs)} jobs.")
+
         for job in jobs:
 
             if not matches_location(job):
                 continue
 
-            published = job.get("published_at")
-
-            if not published:
-                print(
-                    f"Missing posting date: {job['title']}"
-                )
-                continue
-
-            try:
-                published_date = datetime.fromisoformat(
-                    published.replace("Z", "+00:00")
-                )
-
-                if published_date.tzinfo is None:
-                    published_date = published_date.replace(
-                        tzinfo=timezone.utc
-                    )
-
-                if published_date < cutoff:
-                    print(
-                        f"Skipping older job: {job['title']}"
-                    )
-                    continue
-
-            except ValueError:
-                print(
-                    f"Invalid posting date: {job['title']}"
-                )
-                continue
-
             score, reasons, category = score_job(job)
 
-            if score < 60:
+            if category == "EXCLUDED":
                 continue
+
+            if score < MIN_SCORE:
+                low_matches += 1
+                print(f"Low match ({score}/100): {job['title']}")
+                continue
+
+            published = job.get("published_at")
+            published_date = None
+
+            if published:
+                try:
+                    published_date = datetime.fromisoformat(
+                        published.replace("Z", "+00:00")
+                    )
+
+                    if published_date.tzinfo is None:
+                        published_date = published_date.replace(
+                            tzinfo=timezone.utc
+                        )
+
+                except (ValueError, TypeError, AttributeError):
+                    published_date = None
+
+            if published_date is not None:
+                if published_date < cutoff:
+                    older_jobs += 1
+                    print(f"Skipping older job: {job['title']}")
+                    continue
 
             key = f"{company['name']}:{job['id']}"
 
@@ -406,6 +436,9 @@ for company in companies:
             else:
                 status = "PREVIOUSLY SEEN"
 
+                if published_date is not None:
+                    seen_jobs[key]["published_at"] = published
+
             job["company"] = company["name"]
             job["score"] = score
             job["category"] = category
@@ -413,9 +446,15 @@ for company in companies:
             job["status"] = status
             job["first_seen"] = seen_jobs[key]["first_seen"]
 
+            if published_date is None:
+                undated_review.append(job)
+                continue
+
             matches.append(job)
 
     except Exception as error:
+        failed_companies += 1
+
         print(
             f"Error checking {company['name']}: {error}"
         )
@@ -430,7 +469,7 @@ with open("seen_jobs.json", "w") as f:
 
 
 # ==========================================
-# DISPLAY RESULTS
+# SORT RESULTS
 # ==========================================
 
 matches.sort(
@@ -438,23 +477,88 @@ matches.sort(
     reverse=True
 )
 
-print(
-    f"\nFound {len(matches)} relevant jobs "
-    f"posted within 14 days.\n"
+undated_review.sort(
+    key=lambda job: job["score"],
+    reverse=True
 )
 
-for job in matches:
+
+# ==========================================
+# DISPLAY JOB DETAILS
+# ==========================================
+
+def display_job(job, date_verified=True):
     print("=" * 60)
     print(f"COMPANY: {job['company']}")
     print(f"TITLE: {job['title']}")
     print(f"LOCATION: {job['location']}")
     print(f"RELEVANCE SCORE: {job['score']}/100")
     print(f"CATEGORY: {job['category']}")
-    print(f"POSTED: {job['published_at']}")
+
+    if date_verified:
+        print(f"POSTED: {job['published_at']}")
+    else:
+        print("POSTED: Unavailable or invalid")
+
     print(f"FIRST DETECTED: {job['first_seen']}")
     print(f"STATUS: {job['status']}")
+
     print(
-        f"MATCHING SKILLS: "
+        f"MATCHING KEYWORDS: "
         f"{', '.join(job['matched_keywords'])}"
     )
+
     print(f"APPLICATION: {job['url']}")
+
+
+# ==========================================
+# DISPLAY RECENT MATCHING JOBS
+# ==========================================
+
+print(
+    f"\nFound {len(matches)} relevant jobs "
+    f"posted within 30 days.\n"
+)
+
+for job in matches:
+    display_job(job)
+
+
+# ==========================================
+# DISPLAY JOBS WITH UNKNOWN POSTING DATES
+# ==========================================
+
+print(
+    f"\nFound {len(undated_review)} relevant jobs "
+    f"requiring posting date review.\n"
+)
+
+for job in undated_review:
+    display_job(job, date_verified=False)
+
+
+# ==========================================
+# FINAL SUMMARY
+# ==========================================
+
+new_matches = sum(
+    job["status"] == "FIRST DETECTED"
+    for job in matches
+)
+
+print("\n" + "=" * 60)
+print("JOB TRACKER SUMMARY")
+print("=" * 60)
+
+print(f"Companies configured: {len(companies)}")
+print(f"Company boards retrieved: {successful_companies}")
+print(f"Company errors: {failed_companies}")
+print(f"Total jobs retrieved: {total_jobs}")
+print(f"Older matching jobs excluded: {older_jobs}")
+print(f"Low relevance jobs excluded: {low_matches}")
+print(f"Recent relevant jobs: {len(matches)}")
+print(f"Newly detected recent jobs: {new_matches}")
+print(f"Jobs requiring date review: {len(undated_review)}")
+print(f"Total saved job records: {len(seen_jobs)}")
+
+print("=" * 60)
