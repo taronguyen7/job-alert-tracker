@@ -3,19 +3,30 @@
     "data analyst",
     "business analyst",
     "marketing analyst",
-    "analytics",
+    "business intelligence analyst",
     "business intelligence",
-    "research analyst",
-    "market research",
-    "insights",
-    "reporting analyst",
-    "operations analyst",
-    "sales operations",
-    "revenue operations",
+    "analytics analyst",
+    "marketing analytics",
+    "data analytics intern",
+    "business analytics intern",
+    "marketing analytics intern",
+    "business operations intern",
+    "sales operations intern",
     "financial analyst",
-    "strategy analyst",
+    "financial planning",
+    "fp&a",
+    "research analyst",
+    "strategic insights",
+    "market research analyst",
+    "insights analyst",
+    "reporting analyst",
+    "revenue operations analyst",
+    "sales operations analyst",
+    "commercial analyst",
+    "operations analyst",
     "supply chain analyst",
-    "intern"
+    "customer insights analyst",
+    "product analyst"
   ],
   "locations": [
     "San Francisco",
@@ -29,8 +40,7 @@
     "San Mateo",
     "Fremont",
     "Oakland",
-    "Berkeley",
-    "Remote"
+    "Berkeley"
   ],
   "exclude_titles": [
     "senior",
@@ -39,6 +49,12 @@
     "director",
     "manager",
     "head of",
-    "vice president"
+    "vice president",
+    "engineering intern",
+    "software engineer",
+    "mechanical engineer",
+    "spacecraft",
+    "content marketing",
+    "inventory and procurement"
   ]
 }
