@@ -1,0 +1,44 @@
+{
+  "titles": [
+    "data analyst",
+    "business analyst",
+    "marketing analyst",
+    "analytics",
+    "business intelligence",
+    "research analyst",
+    "market research",
+    "insights",
+    "reporting analyst",
+    "operations analyst",
+    "sales operations",
+    "revenue operations",
+    "financial analyst",
+    "strategy analyst",
+    "supply chain analyst",
+    "intern"
+  ],
+  "locations": [
+    "San Francisco",
+    "Bay Area",
+    "San Jose",
+    "Santa Clara",
+    "Sunnyvale",
+    "Mountain View",
+    "Palo Alto",
+    "Redwood City",
+    "San Mateo",
+    "Fremont",
+    "Oakland",
+    "Berkeley",
+    "Remote"
+  ],
+  "exclude_titles": [
+    "senior",
+    "staff",
+    "principal",
+    "director",
+    "manager",
+    "head of",
+    "vice president"
+  ]
+}
