@@ -1,14 +1,17 @@
 
 import json
 import urllib.request
+import urllib.error
 import re
+import time
+
 from html import unescape
-from datetime import datetime, timezone, timedelta
 from html.parser import HTMLParser
+from datetime import datetime, timezone, timedelta
 
 
 # ==========================================
-# LOAD CONFIGURATION
+# CONFIGURATION
 # ==========================================
 
 with open("companies.json") as f:
@@ -24,12 +27,15 @@ except FileNotFoundError:
     seen_jobs = {}
 
 now = datetime.now(timezone.utc)
-cutoff = now - timedelta(days=30)
+
+MAX_AGE_DAYS = 30
 MIN_SCORE = 40
+
+cutoff = now - timedelta(days=MAX_AGE_DAYS)
 
 
 # ==========================================
-# JOB DESCRIPTION CLEANING
+# CLEAN JOB DESCRIPTIONS
 # ==========================================
 
 class HTMLTextParser(HTMLParser):
@@ -40,9 +46,6 @@ class HTMLTextParser(HTMLParser):
     def handle_data(self, data):
         self.parts.append(data)
 
-    def get_text(self):
-        return " ".join(self.parts)
-
 
 def clean_html(value):
     parser = HTMLTextParser()
@@ -51,21 +54,44 @@ def clean_html(value):
 
 
 # ==========================================
-# FETCH DATA
+# FETCH DATA WITH AUTOMATIC RETRIES
 # ==========================================
 
 def fetch_json(url):
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "JobAlertTracker/1.0"}
-    )
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "JobAlertTracker/1.0"
+                }
+            )
 
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+            with urllib.request.urlopen(
+                request, timeout=30
+            ) as response:
+                return json.load(response)
+
+        except urllib.error.HTTPError as error:
+            if error.code not in [429, 500, 502, 503, 504]:
+                raise
+
+            if attempt == 2:
+                raise
+
+            print(f"Temporary HTTP error {error.code}. Retrying...")
+            time.sleep(2 ** (attempt + 1))
+
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 2:
+                raise
+
+            print("Connection error. Retrying...")
+            time.sleep(2 ** (attempt + 1))
 
 
 # ==========================================
-# RETRIEVE JOBS FROM ATS PLATFORMS
+# RETRIEVE JOBS
 # ==========================================
 
 def get_jobs(company):
@@ -86,7 +112,8 @@ def get_jobs(company):
                 "location": job.get("location", {}).get("name", ""),
                 "url": job["absolute_url"],
                 "published_at": job.get("first_published"),
-                "description": clean_html(job.get("content", ""))
+                "description": clean_html(job.get("content", "")),
+                "date_source": "First published"
             })
 
     elif ats == "ashby":
@@ -109,7 +136,8 @@ def get_jobs(company):
                 "location": job.get("location", ""),
                 "url": job["jobUrl"],
                 "published_at": job.get("publishedAt"),
-                "description": clean_html(description)
+                "description": clean_html(description),
+                "date_source": "Publication date"
             })
 
     elif ats == "lever":
@@ -131,14 +159,18 @@ def get_jobs(company):
 
             description_parts = [
                 job.get("descriptionPlain") or "",
-                job.get("additionalPlain") or job.get("additional") or ""
+                job.get("additionalPlain")
+                or job.get("additional")
+                or ""
             ]
 
             for section in job.get("lists", []):
-                description_parts.append(section.get("text") or "")
-                description_parts.append(section.get("content") or "")
-
-            description = " ".join(description_parts)
+                description_parts.append(
+                    section.get("text") or ""
+                )
+                description_parts.append(
+                    section.get("content") or ""
+                )
 
             jobs.append({
                 "id": job["id"],
@@ -148,7 +180,10 @@ def get_jobs(company):
                 ),
                 "url": job["hostedUrl"],
                 "published_at": published,
-                "description": clean_html(description)
+                "description": clean_html(
+                    " ".join(description_parts)
+                ),
+                "date_source": "Creation date"
             })
 
     else:
@@ -158,38 +193,89 @@ def get_jobs(company):
 
 
 # ==========================================
-# RELEVANCE KEYWORDS
+# JOB TITLE KEYWORDS
 # ==========================================
+
+DIRECT_TITLE_KEYWORDS = [
+    "data analyst",
+    "business analyst",
+    "marketing analyst",
+    "business intelligence",
+    "analytics analyst",
+    "marketing analytics",
+    "data analytics",
+    "business analytics",
+    "reporting analyst",
+    "research analyst",
+    "research associate",
+    "market research",
+    "strategic insights",
+    "insights analyst",
+    "customer insights",
+    "consumer insights",
+    "sales operations",
+    "revenue operations",
+    "revops",
+    "business operations",
+    "commercial operations",
+    "marketing operations",
+    "product operations",
+    "operations analyst",
+    "strategy analyst",
+    "strategy associate",
+    "commercial analyst",
+    "financial analyst",
+    "financial planning",
+    "fp&a",
+    "supply chain analyst",
+    "inventory analyst",
+    "procurement analyst",
+    "growth analyst",
+    "product analyst",
+    "performance analyst",
+    "sales analyst",
+    "decision support",
+    "business planning",
+    "revenue associate",
+    "commercial strategy",
+    "business strategy",
+    "finance intern",
+    "marketing intern",
+    "finance & accounting",
+    "content marketing",
+    "inventory and procurement"
+]
 
 TITLE_KEYWORDS = [
     "analyst",
     "analytics",
-    "business operations",
-    "commercial operations",
-    "strategic insights",
-    "research associate",
-    "strategy associate",
-    "revenue operations",
-    "sales operations",
-    "marketing operations",
-    "business planning",
-    "customer insights",
-    "product operations",
-    "growth",
-    "financial planning",
-    "fp&a",
+    "research",
+    "insights",
     "reporting",
-    "decision support",
-    "market research"
+    "operations",
+    "strategy",
+    "associate",
+    "specialist",
+    "intern",
+    "coordinator",
+    "new graduate",
+    "early career"
 ]
+
+
+# ==========================================
+# RESUME-BASED KEYWORDS
+# ==========================================
 
 TECHNICAL_KEYWORDS = [
     "sql",
     "excel",
     "power bi",
     "looker",
+    "looker studio",
     "tableau",
     "dashboard",
+    "dashboards",
     "data visualization",
     "data cleaning",
     "data transformation",
@@ -197,19 +283,26 @@ TECHNICAL_KEYWORDS = [
     "data analytics",
     "reporting",
     "kpi",
-    "key performance indicator"
+    "kpis",
+    "pivot tables",
+    "spreadsheets",
+    "business intelligence",
+    "large datasets"
 ]
 
 ANALYTICAL_KEYWORDS = [
     "analyze data",
     "analyzing data",
+    "data analysis",
+    "analyze",
+    "analysis",
+    "analytical skills",
     "data-driven insights",
     "business insights",
     "performance analysis",
     "trend analysis",
     "variance analysis",
     "quantitative analysis",
-    "qualitative analysis",
     "customer behavior",
     "customer segmentation",
     "market research",
@@ -217,7 +310,10 @@ ANALYTICAL_KEYWORDS = [
     "metrics",
     "forecasting",
     "identify trends",
-    "business recommendations"
+    "business recommendations",
+    "data management",
+    "data quality",
+    "performance metrics"
 ]
 
 BUSINESS_KEYWORDS = [
@@ -235,7 +331,10 @@ BUSINESS_KEYWORDS = [
     "customer experience",
     "financial planning",
     "operational performance",
-    "supply chain"
+    "supply chain",
+    "go-to-market",
+    "process improvement",
+    "campaign performance"
 ]
 
 COMMUNICATION_KEYWORDS = [
@@ -258,10 +357,17 @@ EXCLUDED_TITLE_KEYWORDS = [
     "manager",
     "head of",
     "vice president",
+    "vp",
+    "chief",
     "software engineer",
     "engineering intern",
     "mechanical engineer",
-    "spacecraft"
+    "electrical engineer",
+    "hardware engineer",
+    "spacecraft",
+    "technician",
+    "attorney",
+    "legal counsel"
 ]
 
 
@@ -279,6 +385,13 @@ def contains_keyword(text, keyword):
     return bool(re.search(pattern, text.lower()))
 
 
+def find_keywords(text, keywords):
+    return [
+        word for word in keywords
+        if contains_keyword(text, word)
+    ]
+
+
 # ==========================================
 # RELEVANCE SCORING
 # ==========================================
@@ -289,65 +402,78 @@ def score_job(job):
 
     combined = f"{title} {description}"
 
-    if any(
-        contains_keyword(title, word)
-        for word in EXCLUDED_TITLE_KEYWORDS
-    ):
-        return 0, [], "EXCLUDED"
+    if find_keywords(title, EXCLUDED_TITLE_KEYWORDS):
+        return None
 
-    matched = []
+    direct_titles = list(set(
+        DIRECT_TITLE_KEYWORDS
+        + filters.get("titles", [])
+    ))
 
-    title_hits = [
-        word for word in TITLE_KEYWORDS
-        if contains_keyword(title, word)
-    ]
+    direct_hits = find_keywords(title, direct_titles)
 
-    technical_hits = [
-        word for word in TECHNICAL_KEYWORDS
-        if contains_keyword(combined, word)
-    ]
-
-    analytical_hits = [
-        word for word in ANALYTICAL_KEYWORDS
-        if contains_keyword(combined, word)
-    ]
-
-    business_hits = [
-        word for word in BUSINESS_KEYWORDS
-        if contains_keyword(combined, word)
-    ]
-
-    communication_hits = [
-        word for word in COMMUNICATION_KEYWORDS
-        if contains_keyword(combined, word)
-    ]
+    title_hits = find_keywords(title, TITLE_KEYWORDS)
+    technical_hits = find_keywords(
+        combined, TECHNICAL_KEYWORDS
+    )
+    analytical_hits = find_keywords(
+        combined, ANALYTICAL_KEYWORDS
+    )
+    business_hits = find_keywords(
+        combined, BUSINESS_KEYWORDS
+    )
+    communication_hits = find_keywords(
+        combined, COMMUNICATION_KEYWORDS
+    )
 
     score = 0
 
-    score += min(len(title_hits) * 5, 20)
-    score += min(len(technical_hits) * 4, 24)
-    score += min(len(analytical_hits) * 4, 24)
-    score += min(len(business_hits) * 3, 18)
-    score += min(len(communication_hits) * 3, 14)
-
-    matched.extend(title_hits)
-    matched.extend(technical_hits)
-    matched.extend(analytical_hits)
-    matched.extend(business_hits)
-    matched.extend(communication_hits)
+    score += min(len(title_hits) * 5, 15)
+    score += min(len(technical_hits) * 5, 30)
+    score += min(len(analytical_hits) * 4, 25)
+    score += min(len(business_hits) * 3, 20)
+    score += min(len(communication_hits) * 2, 10)
 
     score = min(score, 100)
+
+    # A job can qualify through its title OR description.
+
+    if direct_hits:
+        match_type = "TITLE MATCH"
+
+    elif (
+        score >= MIN_SCORE
+        and len(technical_hits) + len(analytical_hits) >= 3
+    ):
+        match_type = "DESCRIPTION MATCH"
+
+    else:
+        match_type = "LOW MATCH"
 
     if score >= 80:
         category = "STRONG MATCH"
     elif score >= 60:
         category = "POTENTIAL MATCH"
-    elif score >= 40:
+    elif match_type != "LOW MATCH":
         category = "REVIEW MATCH"
     else:
         category = "LOW MATCH"
 
-    return score, sorted(set(matched)), category
+    reasons = sorted(set(
+        direct_hits
+        + title_hits
+        + technical_hits
+        + analytical_hits
+        + business_hits
+        + communication_hits
+    ))
+
+    return {
+        "score": score,
+        "category": category,
+        "match_type": match_type,
+        "matched_keywords": reasons
+    }
 
 
 # ==========================================
@@ -364,17 +490,42 @@ def matches_location(job):
 
 
 # ==========================================
+# POSTING DATE CHECK
+# ==========================================
+
+def parse_date(value):
+    if not value:
+        return None
+
+    try:
+        result = datetime.fromisoformat(
+            value.replace("Z", "+00:00")
+        )
+
+        if result.tzinfo is None:
+            result = result.replace(tzinfo=timezone.utc)
+
+        return result
+
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+# ==========================================
 # MAIN TRACKER
 # ==========================================
 
-undated_review = []
 matches = []
+undated_review = []
 
 total_jobs = 0
 successful_companies = 0
 failed_companies = 0
 older_jobs = 0
 low_matches = 0
+excluded_jobs = 0
+title_matches = 0
+description_matches = 0
 
 for company in companies:
     print(f"\nChecking {company['name']}...")
@@ -392,37 +543,22 @@ for company in companies:
             if not matches_location(job):
                 continue
 
-            score, reasons, category = score_job(job)
+            relevance = score_job(job)
 
-            if category == "EXCLUDED":
+            if relevance is None:
+                excluded_jobs += 1
                 continue
 
-            if score < MIN_SCORE:
+            if relevance["match_type"] == "LOW MATCH":
                 low_matches += 1
-                print(f"Low match ({score}/100): {job['title']}")
                 continue
 
             published = job.get("published_at")
-            published_date = None
-
-            if published:
-                try:
-                    published_date = datetime.fromisoformat(
-                        published.replace("Z", "+00:00")
-                    )
-
-                    if published_date.tzinfo is None:
-                        published_date = published_date.replace(
-                            tzinfo=timezone.utc
-                        )
-
-                except (ValueError, TypeError, AttributeError):
-                    published_date = None
+            published_date = parse_date(published)
 
             if published_date is not None:
                 if published_date < cutoff:
                     older_jobs += 1
-                    print(f"Skipping older job: {job['title']}")
                     continue
 
             key = f"{company['name']}:{job['id']}"
@@ -432,7 +568,9 @@ for company in companies:
                     "first_seen": now.isoformat(),
                     "published_at": published
                 }
+
                 status = "FIRST DETECTED"
+
             else:
                 status = "PREVIOUSLY SEEN"
 
@@ -440,17 +578,20 @@ for company in companies:
                     seen_jobs[key]["published_at"] = published
 
             job["company"] = company["name"]
-            job["score"] = score
-            job["category"] = category
-            job["matched_keywords"] = reasons
             job["status"] = status
             job["first_seen"] = seen_jobs[key]["first_seen"]
 
+            job.update(relevance)
+
+            if job["match_type"] == "TITLE MATCH":
+                title_matches += 1
+            else:
+                description_matches += 1
+
             if published_date is None:
                 undated_review.append(job)
-                continue
-
-            matches.append(job)
+            else:
+                matches.append(job)
 
     except Exception as error:
         failed_companies += 1
@@ -489,14 +630,24 @@ undated_review.sort(
 
 def display_job(job, date_verified=True):
     print("=" * 60)
+
     print(f"COMPANY: {job['company']}")
     print(f"TITLE: {job['title']}")
     print(f"LOCATION: {job['location']}")
     print(f"RELEVANCE SCORE: {job['score']}/100")
     print(f"CATEGORY: {job['category']}")
+    print(f"MATCH TYPE: {job['match_type']}")
 
     if date_verified:
         print(f"POSTED: {job['published_at']}")
+        print(f"DATE SOURCE: {job['date_source']}")
+
+        published_date = parse_date(job["published_at"])
+
+        if published_date:
+            age = (now - published_date).days
+            print(f"POSTING AGE: {age} days")
+
     else:
         print("POSTED: Unavailable or invalid")
 
@@ -512,12 +663,12 @@ def display_job(job, date_verified=True):
 
 
 # ==========================================
-# DISPLAY RECENT MATCHING JOBS
+# DISPLAY RECENT JOBS
 # ==========================================
 
 print(
     f"\nFound {len(matches)} relevant jobs "
-    f"posted within 30 days.\n"
+    f"posted within {MAX_AGE_DAYS} days.\n"
 )
 
 for job in matches:
@@ -525,7 +676,7 @@ for job in matches:
 
 
 # ==========================================
-# DISPLAY JOBS WITH UNKNOWN POSTING DATES
+# DISPLAY UNDATED JOBS
 # ==========================================
 
 print(
@@ -556,6 +707,9 @@ print(f"Company errors: {failed_companies}")
 print(f"Total jobs retrieved: {total_jobs}")
 print(f"Older matching jobs excluded: {older_jobs}")
 print(f"Low relevance jobs excluded: {low_matches}")
+print(f"Excluded job titles: {excluded_jobs}")
+print(f"Title matches: {title_matches}")
+print(f"Description matches: {description_matches}")
 print(f"Recent relevant jobs: {len(matches)}")
 print(f"Newly detected recent jobs: {new_matches}")
 print(f"Jobs requiring date review: {len(undated_review)}")
