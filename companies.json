@@ -1,0 +1,32 @@
+[
+  {
+    "name": "Planet Labs",
+    "ats": "greenhouse",
+    "board": "planetlabs"
+  },
+  {
+    "name": "SiTime",
+    "ats": "greenhouse",
+    "board": "sitimecorporation"
+  },
+  {
+    "name": "FT Partners",
+    "ats": "greenhouse",
+    "board": "financialtechnologypartners"
+  },
+  {
+    "name": "Mixpanel",
+    "ats": "greenhouse",
+    "board": "mixpanel"
+  },
+  {
+    "name": "Encord",
+    "ats": "ashby",
+    "board": "encord"
+  },
+  {
+    "name": "True",
+    "ats": "lever",
+    "board": "trueplatform"
+  }
+]
