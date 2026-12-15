@@ -7,7 +7,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from html import unescape
@@ -162,7 +162,7 @@ def get_smartrecruiters_jobs(board):
             return jobs
 
 
-def get_workday_jobs(company):
+def get_workday_jobs(company, first_page=None):
     board = company["board"]
     site = company["site"]
     origin = f"https://{board}.wd{company['shard']}.myworkdayjobs.com"
@@ -172,12 +172,15 @@ def get_workday_jobs(company):
 
     while True:
         try:
-            page = fetch_json(f"{base}/jobs", {
-                "appliedFacets": {},
-                "limit": 20,
-                "offset": offset,
-                "searchText": "",
-            })
+            if offset == 0 and first_page is not None:
+                page = first_page
+            else:
+                page = fetch_json(f"{base}/jobs", {
+                    "appliedFacets": {},
+                    "limit": 20,
+                    "offset": offset,
+                    "searchText": "",
+                })
         except urllib.error.HTTPError as error:
             if error.code != 429 or offset == 0:
                 raise
@@ -556,8 +559,45 @@ def retrieve_company(company):
 
 
 def retrieve_companies():
+    def fetch_workday_first_page(company):
+        board = company["board"]
+        site = company["site"]
+        origin = f"https://{board}.wd{company['shard']}.myworkdayjobs.com"
+        base = f"{origin}/wday/cxs/{board}/{site}"
+        return fetch_json(f"{base}/jobs", {
+            "appliedFacets": {},
+            "limit": 20,
+            "offset": 0,
+            "searchText": "",
+        })
+
+    def finish_workday_board(company, first_page_request):
+        try:
+            first_page = first_page_request.result()
+            jobs = get_workday_jobs(company, first_page=first_page)
+            return company, jobs, None
+        except Exception as error:
+            return company, [], error
+
     with ThreadPoolExecutor(max_workers=8) as executor:
-        yield from executor.map(retrieve_company, companies)
+        first_pages = {}
+        results = {}
+
+        for index, company in enumerate(companies):
+            if company["ats"] == "workday":
+                first_pages[index] = executor.submit(fetch_workday_first_page, company)
+            else:
+                results[index] = executor.submit(retrieve_company, company)
+
+        wait(first_pages.values())
+
+        for index, first_page_request in first_pages.items():
+            results[index] = executor.submit(
+                finish_workday_board, companies[index], first_page_request
+            )
+
+        for index in range(len(companies)):
+            yield results[index].result()
 
 
 def display_job(job, date_verified=True):
