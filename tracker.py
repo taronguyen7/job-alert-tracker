@@ -220,7 +220,9 @@ def get_workday_jobs(company):
             }
 
             multiple_locations = bool(re.fullmatch(r"\d+ locations", job["location"], re.I))
-            if needs_posting_detail(job, location_unknown=multiple_locations):
+            history_key = f"{company['name']}:{job['id']}"
+            already_emailed = seen_jobs.get(history_key, {}).get("notified_at")
+            if not already_emailed and needs_posting_detail(job, location_unknown=multiple_locations):
                 try:
                     detail = fetch_json(f"{base}{path}")["jobPostingInfo"]
                     locations = [job["location"], detail.get("location") or ""]
