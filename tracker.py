@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from html import unescape
 from html.parser import HTMLParser
+from threading import Lock
 
 parser = argparse.ArgumentParser(
     description="Check company job boards for matching roles."
@@ -40,6 +41,10 @@ MAX_AGE_DAYS = 30
 MIN_SCORE = 40
 cutoff = now - timedelta(days=MAX_AGE_DAYS)
 
+WORKDAY_REQUEST_INTERVAL = 1.0
+workday_request_lock = Lock()
+next_workday_request = 0.0
+
 
 class HTMLTextParser(HTMLParser):
     def __init__(self):
@@ -56,6 +61,19 @@ def clean_html(value):
     return " ".join(parser.parts)
 
 
+def pace_workday_request(url):
+    global next_workday_request
+
+    if not url.split("/", 3)[2].endswith(".myworkdayjobs.com"):
+        return
+
+    with workday_request_lock:
+        delay = next_workday_request - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        next_workday_request = time.monotonic() + WORKDAY_REQUEST_INTERVAL
+
+
 def fetch_json(url, payload=None):
     headers = {
         "User-Agent": "JobAlertTracker/1.0",
@@ -68,6 +86,7 @@ def fetch_json(url, payload=None):
 
     for attempt in range(3):
         try:
+            pace_workday_request(url)
             request = urllib.request.Request(url, data=body, headers=headers)
             with urllib.request.urlopen(request, timeout=30) as response:
                 return json.load(response)
@@ -106,6 +125,7 @@ def get_smartrecruiters_jobs(board):
     base = f"https://api.smartrecruiters.com/v1/companies/{board}/postings"
     jobs = []
     offset = 0
+
     while True:
         page = fetch_json(f"{base}?limit=100&offset={offset}&country=us&region=CA")
         entries = page["content"]
@@ -151,16 +171,31 @@ def get_workday_jobs(company):
     offset = 0
 
     while True:
-        page = fetch_json(f"{base}/jobs", {
-            "appliedFacets": {},
-            "limit": 20,
-            "offset": offset,
-            "searchText": "",
-        })
+        try:
+            page = fetch_json(f"{base}/jobs", {
+                "appliedFacets": {},
+                "limit": 20,
+                "offset": offset,
+                "searchText": "",
+            })
+        except urllib.error.HTTPError as error:
+            if error.code != 429 or offset == 0:
+                raise
+
+            print(
+                f"Partial board: {company['name']} — Workday rate-limited "
+                f"a later page. Keeping {len(jobs)} listings already retrieved."
+            )
+            return jobs
+
         entries = page["jobPostings"]
 
         for entry in entries:
-            path = entry["externalPath"]
+            path = entry.get("externalPath")
+            if not path:
+                print(f"{company['name']}: skipped a Workday listing with no job link.")
+                continue
+
             label = entry.get("postedOn") or ""
             relative_date = re.fullmatch(r"Posted (\d+)(\+)? Days? Ago", label, re.I)
             posted = None
@@ -212,6 +247,7 @@ def get_workday_jobs(company):
 def get_workable_jobs(board):
     data = fetch_json(f"https://apply.workable.com/api/v1/widget/accounts/{board}")
     jobs = []
+
     for entry in data["jobs"]:
         # The public widget provides listing metadata without description text.
         jobs.append({
@@ -225,6 +261,7 @@ def get_workable_jobs(board):
             "description": "",
             "date_source": "Publication date",
         })
+
     return jobs
 
 
@@ -277,6 +314,7 @@ def get_jobs(company):
                 job.get("descriptionPlain") or "",
                 job.get("additionalPlain") or job.get("additional") or "",
             ]
+
             for section in job.get("lists", []):
                 description_parts.append(section.get("text") or "")
                 description_parts.append(section.get("content") or "")
