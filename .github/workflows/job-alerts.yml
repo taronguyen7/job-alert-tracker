@@ -3,7 +3,7 @@ name: Job Alert Tracker
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 */2 * * *'
+    - cron: '30 */2 * * *'
 
 permissions:
   contents: write
