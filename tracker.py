@@ -6,7 +6,9 @@ import smtplib
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -15,35 +17,74 @@ from html.parser import HTMLParser
 from threading import Lock
 
 parser = argparse.ArgumentParser(
-    description="Check company job boards for matching roles."
+    description="Check company job boards and career sites for matching roles."
 )
 parser.add_argument(
     "--dry-run",
     action="store_true",
     help="Skip sending email and saving job history.",
 )
+parser.add_argument(
+    "--company",
+    action="append",
+    default=None,
+    help="Check only matching company name(s) (case-insensitive substring). Useful for testing.",
+)
+parser.add_argument(
+    "--workers",
+    type=int,
+    default=12,
+    help="Maximum parallel worker threads (default: 12).",
+)
+parser.add_argument(
+    "--limit",
+    type=int,
+    default=None,
+    help="Check only the first N companies. Useful for quick tests.",
+)
 args = parser.parse_args()
 
-with open("companies.json") as f:
+with open("companies.json", encoding="utf-8") as f:
     companies = json.load(f)
 
-with open("filters.json") as f:
+if args.company:
+    terms = [t.lower() for t in args.company]
+    companies = [c for c in companies if any(t in c["name"].lower() for t in terms)]
+
+if args.limit is not None:
+    companies = companies[: args.limit]
+
+with open("filters.json", encoding="utf-8") as f:
     filters = json.load(f)
 
 try:
-    with open("seen_jobs.json") as f:
+    with open("seen_jobs.json", encoding="utf-8") as f:
         seen_jobs = json.load(f)
 except FileNotFoundError:
     seen_jobs = {}
+
+# Read-only snapshot for worker threads so they never race with main-thread updates.
+NOTIFIED_KEYS = {
+    key for key, record in seen_jobs.items()
+    if isinstance(record, dict) and record.get("notified_at")
+}
 
 now = datetime.now(timezone.utc)
 MAX_AGE_DAYS = 30
 MIN_SCORE = 40
 cutoff = now - timedelta(days=MAX_AGE_DAYS)
 
-WORKDAY_REQUEST_INTERVAL = 1.0
-workday_request_lock = Lock()
-next_workday_request = 0.0
+# Per-host pacing prevents 100+ Workday companies from all queuing behind one global lock,
+# while still keeping requests polite to each individual subdomain/host.
+WORKDAY_HOST_INTERVAL = 0.8
+GENERIC_HOST_INTERVAL = 0.5
+host_locks_guard = Lock()
+host_locks = {}
+host_next_time = {}
+
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (compatible; JobAlertTracker/2.0; +https://github.com/)"
+)
 
 
 class HTMLTextParser(HTMLParser):
@@ -55,65 +96,241 @@ class HTMLTextParser(HTMLParser):
         self.parts.append(data)
 
 
+class LinkExtractor(HTMLParser):
+    """Extracts <a> links with anchor text from arbitrary career-page HTML."""
+
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self._current_href = None
+        self._current_text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "a":
+            attr_map = dict(attrs)
+            href = attr_map.get("href")
+            if href:
+                self._current_href = href.strip()
+                self._current_text = []
+
+    def handle_data(self, data):
+        if self._current_href is not None:
+            self._current_text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a" and self._current_href is not None:
+            text = " ".join("".join(self._current_text).split())
+            self.links.append((self._current_href, text))
+            self._current_href = None
+            self._current_text = []
+
+
+class JSONLDExtractor(HTMLParser):
+    """Extracts <script type="application/ld+json"> blocks from HTML pages."""
+
+    def __init__(self):
+        super().__init__()
+        self.blocks = []
+        self._in_jsonld = False
+        self._buffer = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "script":
+            attr_map = {k.lower(): (v or "") for k, v in attrs}
+            if "ld+json" in attr_map.get("type", "").lower():
+                self._in_jsonld = True
+                self._buffer = []
+
+    def handle_data(self, data):
+        if self._in_jsonld:
+            self._buffer.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "script" and self._in_jsonld:
+            raw = "".join(self._buffer).strip()
+            if raw:
+                self.blocks.append(raw)
+            self._in_jsonld = False
+            self._buffer = []
+
+
+class MetaDescriptionExtractor(HTMLParser):
+    """Extracts <title> and meta description/og:title from a job detail page."""
+
+    def __init__(self):
+        super().__init__()
+        self.title = ""
+        self.description = ""
+        self._in_title = False
+        self._title_parts = []
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if t == "title":
+            self._in_title = True
+            self._title_parts = []
+        elif t == "meta":
+            name = attr_map.get("name", "").lower()
+            prop = attr_map.get("property", "").lower()
+            content = attr_map.get("content", "").strip()
+            if content:
+                if prop == "og:description" or name == "description":
+                    if not self.description:
+                        self.description = content
+                elif prop == "og:title" and not self.title:
+                    self.title = content
+
+    def handle_data(self, data):
+        if self._in_title:
+            self._title_parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "title" and self._in_title:
+            if not self.title:
+                self.title = " ".join("".join(self._title_parts).split())
+            self._in_title = False
+
+
 def clean_html(value):
     parser = HTMLTextParser()
     parser.feed(unescape(value or ""))
-    return " ".join(parser.parts)
+    return " ".join(" ".join(parser.parts).split())
 
 
-def pace_workday_request(url):
-    global next_workday_request
-
-    if not url.split("/", 3)[2].endswith(".myworkdayjobs.com"):
+def pace_request(url):
+    try:
+        host = urllib.parse.urlsplit(url).netloc.lower()
+    except ValueError:
+        return
+    if not host:
         return
 
-    with workday_request_lock:
-        delay = next_workday_request - time.monotonic()
+    interval = (
+        WORKDAY_HOST_INTERVAL
+        if host.endswith(".myworkdayjobs.com")
+        else GENERIC_HOST_INTERVAL
+    )
+
+    with host_locks_guard:
+        lock = host_locks.get(host)
+        if lock is None:
+            lock = Lock()
+            host_locks[host] = lock
+
+    with lock:
+        next_time = host_next_time.get(host, 0.0)
+        delay = next_time - time.monotonic()
         if delay > 0:
             time.sleep(delay)
-        next_workday_request = time.monotonic() + WORKDAY_REQUEST_INTERVAL
+        host_next_time[host] = time.monotonic() + interval
 
 
-def fetch_json(url, payload=None):
+def _decode_response(response):
+    raw = response.read()
+    charset = response.headers.get_content_charset() or "utf-8"
+    return raw.decode(charset, errors="replace")
+
+
+def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, max_retries=3):
     headers = {
-        "User-Agent": "JobAlertTracker/1.0",
-        "Accept": "application/json",
+        "User-Agent": DEFAULT_USER_AGENT,
+        "Accept": accept,
+        "Accept-Language": "en-US,en;q=0.9",
     }
+    if extra_headers:
+        headers.update(extra_headers)
+
     body = None
     if payload is not None:
         headers["Content-Type"] = "application/json"
-        body = json.dumps(payload).encode()
+        body = json.dumps(payload).encode("utf-8")
 
-    for attempt in range(3):
+    for attempt in range(max_retries):
         try:
-            pace_workday_request(url)
+            pace_request(url)
             request = urllib.request.Request(url, data=body, headers=headers)
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return json.load(response)
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return _decode_response(response), response.geturl()
 
         except urllib.error.HTTPError as error:
-            if error.code not in [429, 500, 502, 503, 504] or attempt == 2:
+            if error.code not in [429, 500, 502, 503, 504] or attempt == max_retries - 1:
                 raise
-            print(f"Temporary HTTP error {error.code}. Retrying...")
-            time.sleep(2 ** (attempt + 1))
+            retry_after = error.headers.get("Retry-After")
+            wait_seconds = 2 ** (attempt + 1)
+            if retry_after and retry_after.isdigit():
+                wait_seconds = min(int(retry_after), 30)
+            print(f"Temporary HTTP error {error.code} for {url}. Retrying in {wait_seconds}s...")
+            time.sleep(wait_seconds)
 
-        except (urllib.error.URLError, TimeoutError):
-            if attempt == 2:
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if attempt == max_retries - 1:
                 raise
-            print("Connection error. Retrying...")
-            time.sleep(2 ** (attempt + 1))
+            wait_seconds = 2 ** (attempt + 1)
+            time.sleep(wait_seconds)
+
+
+def fetch_json(url, payload=None, timeout=30, extra_headers=None):
+    text, _ = fetch_raw(
+        url,
+        payload=payload,
+        accept="application/json",
+        timeout=timeout,
+        extra_headers=extra_headers,
+    )
+    return json.loads(text)
+
+
+def fetch_text(url, timeout=30, extra_headers=None):
+    return fetch_raw(
+        url,
+        accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        timeout=timeout,
+        extra_headers=extra_headers,
+    )
 
 
 def parse_date(value):
-    if not value:
+    if value is None or value == "":
         return None
+    if isinstance(value, (int, float)):
+        try:
+            ts = value / 1000.0 if value > 1e11 else float(value)
+            return datetime.fromtimestamp(ts, timezone.utc)
+        except (ValueError, OSError, OverflowError):
+            return None
+
+    text = str(value).strip()
+    if not text:
+        return None
+
     try:
-        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        result = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if result.tzinfo is None:
             result = result.replace(tzinfo=timezone.utc)
         return result
     except (ValueError, TypeError, AttributeError):
-        return None
+        pass
+
+    for fmt in (
+        "%a, %d %b %Y %H:%M:%S %z",
+        "%a, %d %b %Y %H:%M:%S %Z",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d",
+        "%B %d, %Y",
+        "%b %d, %Y",
+        "%d %b %Y",
+        "%m/%d/%Y",
+    ):
+        try:
+            result = datetime.strptime(text, fmt)
+            if result.tzinfo is None:
+                result = result.replace(tzinfo=timezone.utc)
+            return result
+        except ValueError:
+            continue
+
+    return None
 
 
 def recent_or_undated(value):
@@ -121,14 +338,27 @@ def recent_or_undated(value):
     return date is None or date >= cutoff
 
 
-def get_smartrecruiters_jobs(board):
+def already_notified(company_name, job_id):
+    return f"{company_name}:{job_id}" in NOTIFIED_KEYS
+
+
+# ---------------------------------------------------------------------------
+# Built-in ATS Adapters
+# ---------------------------------------------------------------------------
+
+def get_smartrecruiters_jobs(company):
+    board = company["board"]
     base = f"https://api.smartrecruiters.com/v1/companies/{board}/postings"
+    query_params = company.get("params") or {"country": "us", "region": "CA"}
     jobs = []
     offset = 0
 
     while True:
-        page = fetch_json(f"{base}?limit=100&offset={offset}&country=us&region=CA")
-        entries = page["content"]
+        params = dict(query_params)
+        params.update({"limit": 100, "offset": offset})
+        url = f"{base}?{urllib.parse.urlencode(params)}"
+        page = fetch_json(url)
+        entries = page.get("content") or []
 
         for entry in entries:
             location = entry.get("location") or {}
@@ -142,7 +372,7 @@ def get_smartrecruiters_jobs(board):
                 "date_source": "Release date",
             }
 
-            if needs_posting_detail(job):
+            if not already_notified(company["name"], job["id"]) and needs_posting_detail(job):
                 try:
                     detail = fetch_json(f"{base}/{entry['id']}")
                     sections = (detail.get("jobAd") or {}).get("sections") or {}
@@ -158,7 +388,7 @@ def get_smartrecruiters_jobs(board):
             jobs.append(job)
 
         offset += len(entries)
-        if not entries or offset >= page["totalFound"]:
+        if not entries or offset >= page.get("totalFound", 0):
             return jobs
 
 
@@ -176,22 +406,21 @@ def get_workday_jobs(company, first_page=None):
                 page = first_page
             else:
                 page = fetch_json(f"{base}/jobs", {
-                    "appliedFacets": {},
+                    "appliedFacets": company.get("appliedFacets") or {},
                     "limit": 20,
                     "offset": offset,
-                    "searchText": "",
+                    "searchText": company.get("searchText") or "",
                 })
         except urllib.error.HTTPError as error:
             if error.code != 429 or offset == 0:
                 raise
-
             print(
                 f"Partial board: {company['name']} — Workday rate-limited "
                 f"a later page. Keeping {len(jobs)} listings already retrieved."
             )
             return jobs
 
-        entries = page["jobPostings"]
+        entries = page.get("jobPostings") or []
 
         for entry in entries:
             path = entry.get("externalPath")
@@ -219,22 +448,21 @@ def get_workday_jobs(company, first_page=None):
                 "url": f"{origin}/{site}{path}",
                 "published_at": posted,
                 "description": "",
-                "date_source": f"Workday relative date (estimated from {label})",
+                "date_source": f"Workday relative date (estimated from {label})" if label else "Workday",
             }
 
             multiple_locations = bool(re.fullmatch(r"\d+ locations", job["location"], re.I))
-            history_key = f"{company['name']}:{job['id']}"
-            already_emailed = seen_jobs.get(history_key, {}).get("notified_at")
-            if not already_emailed and needs_posting_detail(job, location_unknown=multiple_locations):
+            if not already_notified(company["name"], job["id"]) and needs_posting_detail(
+                job, location_unknown=multiple_locations
+            ):
                 try:
                     detail = fetch_json(f"{base}{path}")["jobPostingInfo"]
                     locations = [job["location"], detail.get("location") or ""]
                     locations.extend(
-                        location
-                        for location in detail.get("additionalLocations") or []
-                        if isinstance(location, str)
+                        loc for loc in detail.get("additionalLocations") or []
+                        if isinstance(loc, str)
                     )
-                    job["location"] = " | ".join(location for location in locations if location)
+                    job["location"] = " | ".join(loc for loc in locations if loc)
                     job["description"] = clean_html(detail.get("jobDescription", ""))
                     if parse_date(detail.get("startDate")):
                         job["published_at"] = detail["startDate"]
@@ -245,16 +473,16 @@ def get_workday_jobs(company, first_page=None):
             jobs.append(job)
 
         offset += len(entries)
-        if not entries or offset >= page["total"]:
+        if not entries or offset >= page.get("total", 0):
             return jobs
 
 
-def get_workable_jobs(board):
+def get_workable_jobs(company):
+    board = company["board"]
     data = fetch_json(f"https://apply.workable.com/api/v1/widget/accounts/{board}")
     jobs = []
 
-    for entry in data["jobs"]:
-        # The public widget provides listing metadata without description text.
+    for entry in data.get("jobs") or []:
         jobs.append({
             "id": entry["shortcode"],
             "title": entry["title"],
@@ -270,27 +498,544 @@ def get_workable_jobs(board):
     return jobs
 
 
-def get_jobs(company):
+def get_recruitee_jobs(company):
     board = company["board"]
-    ats = company["ats"]
+    url = company.get("url") or f"https://{board}.recruitee.com/api/offers/"
+    data = fetch_json(url)
     jobs = []
 
-    if ats == "greenhouse":
-        url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true"
-        for job in fetch_json(url)["jobs"]:
+    for entry in data.get("offers") or []:
+        location = entry.get("location") or ", ".join(
+            str(entry[k]) for k in ("city", "state_code", "country") if entry.get(k)
+        )
+        description = " ".join([
+            entry.get("description") or "",
+            entry.get("requirements") or "",
+        ])
+        jobs.append({
+            "id": str(entry.get("id") or entry.get("slug") or entry["careers_url"]),
+            "title": entry.get("title", ""),
+            "location": location,
+            "url": entry.get("careers_url") or entry.get("careers_apply_url") or "",
+            "published_at": entry.get("published_at") or entry.get("created_at"),
+            "description": clean_html(description),
+            "date_source": "Publication date",
+        })
+
+    return jobs
+
+
+def get_bamboohr_jobs(company):
+    board = company["board"]
+    url = f"https://{board}.bamboohr.com/careers/list"
+    data = fetch_json(url)
+    jobs = []
+
+    for entry in data.get("result") or []:
+        loc = entry.get("location") or {}
+        location_parts = [
+            loc.get("city"),
+            loc.get("state"),
+            loc.get("country"),
+        ]
+        location = ", ".join(p for p in location_parts if p)
+        if not location and entry.get("isRemote"):
+            location = "Remote"
+        job_id = str(entry["id"])
+        jobs.append({
+            "id": job_id,
+            "title": entry.get("jobOpeningName", ""),
+            "location": location,
+            "url": f"https://{board}.bamboohr.com/careers/{job_id}",
+            "published_at": entry.get("datePosted"),
+            "description": "",
+            "date_source": "BambooHR listing",
+        })
+
+    return jobs
+
+
+def get_pinpoint_jobs(company):
+    board = company["board"]
+    url = company.get("url") or f"https://{board}.pinpointhq.com/postings.json"
+    data = fetch_json(url)
+    jobs = []
+
+    for entry in data.get("data") or []:
+        loc = entry.get("location") or {}
+        location = loc.get("name") or ", ".join(
+            p for p in (loc.get("city"), loc.get("province")) if p
+        )
+        description = " ".join([
+            entry.get("description") or "",
+            entry.get("key_responsibilities") or "",
+            entry.get("skills_knowledge_expertise") or "",
+        ])
+        jobs.append({
+            "id": str(entry["id"]),
+            "title": entry.get("title", ""),
+            "location": location,
+            "url": entry.get("url") or "",
+            "published_at": entry.get("published_at") or entry.get("created_at"),
+            "description": clean_html(description),
+            "date_source": "Publication date",
+        })
+
+    return jobs
+
+
+def get_breezy_jobs(company):
+    board = company["board"]
+    url = company.get("url") or f"https://{board}.breezy.hr/json"
+    entries = fetch_json(url)
+    if not isinstance(entries, list):
+        entries = entries.get("jobs") or []
+    jobs = []
+
+    for entry in entries:
+        loc = entry.get("location") or {}
+        location = loc.get("name") or ", ".join(
+            p for p in (loc.get("city"), loc.get("state"), loc.get("country")) if p
+        )
+        jobs.append({
+            "id": str(entry.get("id") or entry.get("friendly_id") or entry.get("url")),
+            "title": entry.get("name", ""),
+            "location": location,
+            "url": entry.get("url") or "",
+            "published_at": entry.get("published_date") or entry.get("creation_date"),
+            "description": "",
+            "date_source": "Publication date",
+        })
+
+    return jobs
+
+
+def get_oracle_jobs(company):
+    """Oracle Recruiting Cloud / Fusion CXS public careers API."""
+    host = company["host"].rstrip("/")
+    site = company.get("site", "CX_1")
+    base = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+    jobs = []
+    offset = 0
+    limit = 25
+
+    while True:
+        params = urllib.parse.urlencode({
+            "onlyData": "true",
+            "expand": "requisitionList.secondaryLocations,flexFieldsFacet.values",
+            "finder": f"findReqs;siteNumber={site},facetsList=LOCATIONS,limit={limit},offset={offset}",
+        })
+        data = fetch_json(f"{base}?{params}")
+        items = data.get("items") or []
+        req_list = (items[0].get("requisitionList") or []) if items else []
+        total = items[0].get("TotalJobsCount", 0) if items else 0
+
+        for entry in req_list:
+            req_id = str(entry.get("Id"))
+            secondary = [
+                loc.get("Name") for loc in (entry.get("secondaryLocations") or [])
+                if isinstance(loc, dict) and loc.get("Name")
+            ]
+            locations = [entry.get("PrimaryLocation") or ""] + secondary
             jobs.append({
+                "id": req_id,
+                "title": entry.get("Title", ""),
+                "location": " | ".join(loc for loc in locations if loc),
+                "url": f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{req_id}",
+                "published_at": entry.get("PostedDate"),
+                "description": clean_html(entry.get("ShortDescriptionStr") or ""),
+                "date_source": "Oracle PostedDate",
+            })
+
+        offset += len(req_list)
+        if not req_list or offset >= total:
+            return jobs
+
+
+# ---------------------------------------------------------------------------
+# Generic / Custom Career Site Adapters (JSON-LD, RSS/Atom, Sitemap, HTML)
+# ---------------------------------------------------------------------------
+
+def _flatten_jsonld_items(obj):
+    if isinstance(obj, list):
+        for item in obj:
+            yield from _flatten_jsonld_items(item)
+    elif isinstance(obj, dict):
+        yield obj
+        if "@graph" in obj:
+            yield from _flatten_jsonld_items(obj["@graph"])
+
+
+def _extract_jsonld_location(job_loc):
+    if not job_loc:
+        return ""
+    if isinstance(job_loc, str):
+        return job_loc
+    if isinstance(job_loc, list):
+        parts = [_extract_jsonld_location(item) for item in job_loc]
+        return " | ".join(p for p in parts if p)
+    if isinstance(job_loc, dict):
+        address = job_loc.get("address")
+        if isinstance(address, dict):
+            parts = [
+                address.get("addressLocality"),
+                address.get("addressRegion"),
+                address.get("addressCountry"),
+            ]
+            clean_parts = []
+            for part in parts:
+                if isinstance(part, dict):
+                    part = part.get("name")
+                if part:
+                    clean_parts.append(str(part))
+            return ", ".join(clean_parts)
+        if isinstance(address, str):
+            return address
+        return str(job_loc.get("name") or "")
+    return ""
+
+
+def parse_jsonld_jobs(html, base_url):
+    extractor = JSONLDExtractor()
+    extractor.feed(html)
+    jobs = []
+
+    for raw in extractor.blocks:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+
+        for item in _flatten_jsonld_items(data):
+            raw_type = item.get("@type", "")
+            types = raw_type if isinstance(raw_type, list) else [raw_type]
+            if not any(str(t).lower() == "jobposting" for t in types):
+                continue
+
+            title = (item.get("title") or "").strip()
+            if not title:
+                continue
+
+            raw_url = item.get("url") or base_url
+            job_url = urllib.parse.urljoin(base_url, str(raw_url))
+
+            identifier = item.get("identifier")
+            if isinstance(identifier, dict):
+                job_id = str(identifier.get("value") or identifier.get("name") or job_url)
+            elif identifier:
+                job_id = str(identifier)
+            else:
+                job_id = job_url
+
+            location = _extract_jsonld_location(item.get("jobLocation"))
+            if not location and item.get("jobLocationType") == "TELECOMMUTE":
+                location = "Remote"
+
+            jobs.append({
+                "id": job_id,
+                "title": clean_html(title),
+                "location": clean_html(location),
+                "url": job_url,
+                "published_at": item.get("datePosted") or item.get("validThrough"),
+                "description": clean_html(item.get("description") or ""),
+                "date_source": "Schema.org JSON-LD",
+            })
+
+    return jobs
+
+
+def parse_rss_or_atom_jobs(xml_text, default_location=""):
+    root = ET.fromstring(xml_text.strip())
+    jobs = []
+
+    def local_name(tag):
+        return tag.split("}", 1)[-1].lower()
+
+    def child_text(elem, names):
+        wanted = {n.lower() for n in names}
+        for child in elem:
+            if local_name(child.tag) in wanted:
+                if child.text and child.text.strip():
+                    return child.text.strip()
+                href = child.attrib.get("href")
+                if href:
+                    return href.strip()
+        return ""
+
+    for elem in root.iter():
+        tag = local_name(elem.tag)
+        if tag not in ("item", "entry"):
+            continue
+        title = child_text(elem, ("title",))
+        link = child_text(elem, ("link",))
+        guid = child_text(elem, ("guid", "id")) or link
+        pub_date = child_text(elem, ("pubDate", "published", "updated", "date"))
+        description = child_text(elem, ("description", "summary", "content"))
+        if not title or not link:
+            continue
+        jobs.append({
+            "id": guid,
+            "title": clean_html(title),
+            "location": default_location,
+            "url": link,
+            "published_at": pub_date or None,
+            "description": clean_html(description),
+            "date_source": "RSS/Atom feed",
+        })
+
+    return jobs
+
+
+JOB_URL_HINTS = re.compile(
+    r"(?:/job[s]?/|/career[s]?/|/position[s]?/|/opening[s]?/|/opportunit|"
+    r"/vacanc|/role[s]?/|/requisition|/posting[s]?/|gh_jid=|jobid=|job_id=)",
+    re.I,
+)
+SKIP_LINK_TEXT = {
+    "careers", "jobs", "search jobs", "view all jobs", "open positions",
+    "learn more", "read more", "apply", "apply now", "home", "about",
+    "contact", "privacy", "terms", "login", "sign in", "back", "next",
+    "previous", "view all", "see all", "join us", "join our team",
+}
+
+
+def _infer_title_from_url(url):
+    path = urllib.parse.urlsplit(url).path.rstrip("/")
+    slug = path.split("/")[-1] if path else ""
+    slug = re.sub(r"^\d+[-_]+|[-_]+\d+$", "", slug)
+    slug = re.sub(r"[-_]+", " ", slug).strip()
+    return slug.title() if len(slug) >= 4 else ""
+
+
+def parse_html_job_links(html, base_url, company):
+    """Fallback HTML extractor for custom career sites without an ATS API or JSON-LD."""
+    extractor = LinkExtractor()
+    extractor.feed(html)
+
+    url_pattern_raw = company.get("link_pattern")
+    url_pattern = re.compile(url_pattern_raw, re.I) if url_pattern_raw else JOB_URL_HINTS
+    url_contains = (company.get("url_contains") or "").lower()
+    default_location = company.get("location") or ""
+    same_domain_only = company.get("same_domain_only", True)
+    base_host = urllib.parse.urlsplit(base_url).netloc.lower()
+    base_clean = base_url.rstrip("/")
+
+    seen_urls = set()
+    jobs = []
+
+    for href, text in extractor.links:
+        if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+            continue
+        full_url = urllib.parse.urljoin(base_url, href).split("#", 1)[0]
+        if full_url.rstrip("/") == base_clean or full_url in seen_urls:
+            continue
+
+        parsed = urllib.parse.urlsplit(full_url)
+        if same_domain_only and parsed.netloc.lower() != base_host:
+            continue
+
+        if url_contains and url_contains not in full_url.lower():
+            continue
+        if not url_pattern.search(full_url):
+            continue
+
+        title = text.strip()
+        if not title or title.lower() in SKIP_LINK_TEXT or len(title) < 4:
+            title = _infer_title_from_url(full_url)
+        if not title or title.lower() in SKIP_LINK_TEXT:
+            continue
+
+        seen_urls.add(full_url)
+        jobs.append({
+            "id": full_url,
+            "title": title,
+            "location": default_location,
+            "url": full_url,
+            "published_at": None,
+            "description": "",
+            "date_source": "Career page HTML",
+        })
+
+    return jobs
+
+
+def enrich_custom_job_detail(job, company):
+    """Optionally fetches a custom job's detail page for JSON-LD or meta info."""
+    if not company.get("fetch_details", True):
+        return job
+    if job.get("description") and job.get("location"):
+        return job
+
+    try:
+        detail_html, final_url = fetch_text(job["url"], timeout=20)
+        jsonld_jobs = parse_jsonld_jobs(detail_html, final_url)
+        if jsonld_jobs:
+            best = jsonld_jobs[0]
+            job["title"] = best["title"] or job["title"]
+            job["location"] = best["location"] or job["location"]
+            job["description"] = best["description"] or job["description"]
+            job["published_at"] = best["published_at"] or job["published_at"]
+            job["date_source"] = "Schema.org JSON-LD (detail page)"
+            return job
+
+        meta = MetaDescriptionExtractor()
+        meta.feed(detail_html)
+        if not job["description"] and meta.description:
+            job["description"] = clean_html(meta.description)
+    except (OSError, ValueError):
+        pass
+
+    return job
+
+
+def _detect_ats_from_html(html, url):
+    """Checks a custom career page for embedded ATS links/tokens."""
+    combined = f"{url}\n{html}"
+
+    patterns = [
+        ("greenhouse", r"(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io)/([a-zA-Z0-9_-]+)"),
+        ("lever", r"jobs\.lever\.co/([a-zA-Z0-9_-]+)"),
+        ("ashby", r"jobs\.ashbyhq\.com/([a-zA-Z0-9_.-]+)"),
+        ("workable", r"apply\.workable\.com/([a-zA-Z0-9_-]+)"),
+        ("smartrecruiters", r"jobs\.smartrecruiters\.com/([a-zA-Z0-9_-]+)"),
+        ("recruitee", r"https?://([a-zA-Z0-9_-]+)\.recruitee\.com"),
+        ("bamboohr", r"https?://([a-zA-Z0-9_-]+)\.bamboohr\.com/careers"),
+        ("pinpoint", r"https?://([a-zA-Z0-9_-]+)\.pinpointhq\.com"),
+        ("breezy", r"https?://([a-zA-Z0-9_-]+)\.breezy\.hr"),
+    ]
+    for ats_name, pattern in patterns:
+        match = re.search(pattern, combined, re.I)
+        if match:
+            return {"ats": ats_name, "board": match.group(1)}
+
+    wd_match = re.search(
+        r"https?://([a-zA-Z0-9-]+)\.wd(\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([a-zA-Z0-9_-]+)",
+        combined,
+        re.I,
+    )
+    if wd_match:
+        return {
+            "ats": "workday",
+            "board": wd_match.group(1),
+            "shard": int(wd_match.group(2)),
+            "site": wd_match.group(3),
+        }
+
+    return None
+
+
+def get_rss_jobs(company):
+    xml_text, _ = fetch_text(company["url"])
+    return parse_rss_or_atom_jobs(xml_text, default_location=company.get("location") or "")
+
+
+def get_sitemap_jobs(company):
+    xml_text, _ = fetch_text(company["url"])
+    root = ET.fromstring(xml_text.strip())
+    url_pattern_raw = company.get("link_pattern")
+    url_pattern = re.compile(url_pattern_raw, re.I) if url_pattern_raw else JOB_URL_HINTS
+    url_contains = (company.get("url_contains") or "").lower()
+    default_location = company.get("location") or ""
+    jobs = []
+
+    for elem in root.iter():
+        if elem.tag.split("}", 1)[-1].lower() != "url":
+            continue
+        loc = ""
+        lastmod = None
+        for child in elem:
+            name = child.tag.split("}", 1)[-1].lower()
+            if name == "loc" and child.text:
+                loc = child.text.strip()
+            elif name == "lastmod" and child.text:
+                lastmod = child.text.strip()
+        if not loc:
+            continue
+        if url_contains and url_contains not in loc.lower():
+            continue
+        if not url_pattern.search(loc):
+            continue
+        jobs.append({
+            "id": loc,
+            "title": _infer_title_from_url(loc),
+            "location": default_location,
+            "url": loc,
+            "published_at": lastmod,
+            "description": "",
+            "date_source": "XML Sitemap",
+        })
+
+    return jobs
+
+
+def get_custom_site_jobs(company):
+    """
+    Universal adapter for custom company career sites.
+    Order:
+      1. If XML (RSS/Atom/Sitemap), parse directly.
+      2. If HTML embeds/redirects to a supported ATS board, delegate automatically.
+      3. Parse Schema.org JSON-LD JobPosting blocks.
+      4. Extract job links from HTML and optionally enrich detail pages.
+    """
+    url = company["url"]
+    text, final_url = fetch_text(url)
+
+    stripped = text.lstrip()
+    if stripped.startswith("<?xml") or stripped.startswith("<rss") or stripped.startswith("<feed"):
+        if "<urlset" in stripped[:1000].lower():
+            return get_sitemap_jobs({**company, "url": final_url})
+        return parse_rss_or_atom_jobs(text, default_location=company.get("location") or "")
+
+    detected = _detect_ats_from_html(text, final_url)
+    if detected and company.get("auto_detect_ats", True):
+        merged = dict(company)
+        merged.update(detected)
+        return get_jobs(merged)
+
+    jsonld_jobs = parse_jsonld_jobs(text, final_url)
+    if jsonld_jobs:
+        return jsonld_jobs
+
+    jobs = parse_html_job_links(text, final_url, company)
+    max_details = int(company.get("max_detail_fetches", 25))
+    fetched = 0
+    for job in jobs:
+        if fetched >= max_details:
+            break
+        if already_notified(company["name"], job["id"]):
+            continue
+        if find_keywords(job["title"], EXCLUDED_TITLE_KEYWORDS):
+            continue
+        enrich_custom_job_detail(job, company)
+        fetched += 1
+
+    return jobs
+
+
+def get_jobs(company):
+    ats = (company.get("ats") or "auto").lower()
+
+    if ats == "greenhouse":
+        board = company["board"]
+        url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true"
+        return [
+            {
                 "id": str(job["id"]),
                 "title": job["title"],
-                "location": job.get("location", {}).get("name", ""),
+                "location": (job.get("location") or {}).get("name", ""),
                 "url": job["absolute_url"],
                 "published_at": job.get("first_published"),
                 "description": clean_html(job.get("content", "")),
                 "date_source": "First published",
-            })
+            }
+            for job in fetch_json(url).get("jobs") or []
+        ]
 
-    elif ats == "ashby":
+    if ats == "ashby":
+        board = company["board"]
         url = f"https://api.ashbyhq.com/posting-api/job-board/{board}"
-        for job in fetch_json(url)["jobs"]:
+        jobs = []
+        for job in fetch_json(url).get("jobs") or []:
             description = (
                 job.get("descriptionPlain")
                 or job.get("descriptionHtml")
@@ -306,9 +1051,12 @@ def get_jobs(company):
                 "description": clean_html(description),
                 "date_source": "Publication date",
             })
+        return jobs
 
-    elif ats == "lever":
+    if ats == "lever":
+        board = company["board"]
         url = f"https://api.lever.co/v0/postings/{board}?mode=json"
+        jobs = []
         for job in fetch_json(url):
             timestamp = job.get("createdAt")
             published = (
@@ -319,32 +1067,50 @@ def get_jobs(company):
                 job.get("descriptionPlain") or "",
                 job.get("additionalPlain") or job.get("additional") or "",
             ]
-
-            for section in job.get("lists", []):
+            for section in job.get("lists") or []:
                 description_parts.append(section.get("text") or "")
                 description_parts.append(section.get("content") or "")
 
             jobs.append({
                 "id": job["id"],
                 "title": job["text"],
-                "location": job.get("categories", {}).get("location", ""),
+                "location": (job.get("categories") or {}).get("location", ""),
                 "url": job["hostedUrl"],
                 "published_at": published,
                 "description": clean_html(" ".join(description_parts)),
                 "date_source": "Creation date",
             })
+        return jobs
 
-    elif ats == "smartrecruiters":
-        return get_smartrecruiters_jobs(board)
-    elif ats == "workday":
+    if ats == "smartrecruiters":
+        return get_smartrecruiters_jobs(company)
+    if ats == "workday":
         return get_workday_jobs(company)
-    elif ats == "workable":
-        return get_workable_jobs(board)
-    else:
-        raise ValueError(f"Unsupported ATS: {ats}")
+    if ats == "workable":
+        return get_workable_jobs(company)
+    if ats == "recruitee":
+        return get_recruitee_jobs(company)
+    if ats == "bamboohr":
+        return get_bamboohr_jobs(company)
+    if ats == "pinpoint":
+        return get_pinpoint_jobs(company)
+    if ats == "breezy":
+        return get_breezy_jobs(company)
+    if ats == "oracle":
+        return get_oracle_jobs(company)
+    if ats == "rss":
+        return get_rss_jobs(company)
+    if ats == "sitemap":
+        return get_sitemap_jobs(company)
+    if ats in ("custom", "auto", "jsonld", "html"):
+        return get_custom_site_jobs(company)
 
-    return jobs
+    raise ValueError(f"Unsupported ATS: {ats}")
 
+
+# ---------------------------------------------------------------------------
+# Filtering & Scoring
+# ---------------------------------------------------------------------------
 
 DIRECT_TITLE_KEYWORDS = [
     "data analyst", "business analyst", "marketing analyst",
@@ -362,7 +1128,6 @@ DIRECT_TITLE_KEYWORDS = [
     "sales analyst", "decision support", "business planning",
     "revenue associate", "commercial strategy", "business strategy",
     "finance intern", "marketing intern", "finance & accounting",
-    "content marketing", "inventory and procurement",
 ]
 
 TITLE_KEYWORDS = [
@@ -402,12 +1167,17 @@ COMMUNICATION_KEYWORDS = [
     "business decisions", "recommendations", "process improvement", "collaborate with",
 ]
 
-EXCLUDED_TITLE_KEYWORDS = [
+DEFAULT_EXCLUDED_TITLE_KEYWORDS = [
     "senior", "sr", "staff", "principal", "director", "manager", "head of",
     "vice president", "vp", "chief", "software engineer", "engineering intern",
     "mechanical engineer", "electrical engineer", "hardware engineer",
     "spacecraft", "technician", "attorney", "legal counsel",
 ]
+
+EXCLUDED_TITLE_KEYWORDS = sorted(set(
+    DEFAULT_EXCLUDED_TITLE_KEYWORDS
+    + [w.lower() for w in filters.get("exclude_titles", [])]
+))
 
 
 def contains_keyword(text, keyword):
@@ -427,7 +1197,7 @@ def score_job(job):
     if find_keywords(title, EXCLUDED_TITLE_KEYWORDS):
         return None
 
-    direct_titles = set(DIRECT_TITLE_KEYWORDS + filters.get("titles", []))
+    direct_titles = set(DIRECT_TITLE_KEYWORDS + [t.lower() for t in filters.get("titles", [])])
     direct_hits = find_keywords(title, direct_titles)
     program_hits = find_keywords(title, [
         "rotational program", "rotation program", "analyst program", "development program",
@@ -480,8 +1250,10 @@ def score_job(job):
     }
 
 
-def matches_location(job):
-    location = (job["location"] or "").lower()
+def matches_location(job, allow_unknown=False):
+    location = (job.get("location") or "").strip().lower()
+    if not location:
+        return allow_unknown
     return any(keyword.lower() in location for keyword in filters["locations"])
 
 
@@ -492,6 +1264,10 @@ def needs_posting_detail(job, location_unknown=False):
         and not find_keywords(job["title"], EXCLUDED_TITLE_KEYWORDS)
     )
 
+
+# ---------------------------------------------------------------------------
+# Notifications & Retrieval
+# ---------------------------------------------------------------------------
 
 def send_email(jobs):
     sender = os.environ["EMAIL_ADDRESS"]
@@ -526,7 +1302,7 @@ def send_email(jobs):
         lines.extend([
             f"{index}. {job['title']}",
             f"Company: {job['company']}",
-            f"Location: {job['location']}",
+            f"Location: {job['location'] or 'Unknown (review link)'}",
             f"Posted: {posted}",
             f"Date source: {job['date_source']}",
             f"Posting age: {age_text}",
@@ -565,10 +1341,10 @@ def retrieve_companies():
         origin = f"https://{board}.wd{company['shard']}.myworkdayjobs.com"
         base = f"{origin}/wday/cxs/{board}/{site}"
         return fetch_json(f"{base}/jobs", {
-            "appliedFacets": {},
+            "appliedFacets": company.get("appliedFacets") or {},
             "limit": 20,
             "offset": 0,
-            "searchText": "",
+            "searchText": company.get("searchText") or "",
         })
 
     def finish_workday_board(company, first_page_request):
@@ -579,12 +1355,13 @@ def retrieve_companies():
         except Exception as error:
             return company, [], error
 
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    max_workers = max(1, min(args.workers, 32))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
         first_pages = {}
         results = {}
 
         for index, company in enumerate(companies):
-            if company["ats"] == "workday":
+            if (company.get("ats") or "").lower() == "workday":
                 first_pages[index] = executor.submit(fetch_workday_first_page, company)
             else:
                 results[index] = executor.submit(retrieve_company, company)
@@ -604,7 +1381,7 @@ def display_job(job, date_verified=True):
     print("=" * 60)
     print(f"COMPANY: {job['company']}")
     print(f"TITLE: {job['title']}")
-    print(f"LOCATION: {job['location']}")
+    print(f"LOCATION: {job['location'] or 'Unknown (review link)'}")
     print(f"RELEVANCE SCORE: {job['score']}/100")
     print(f"CATEGORY: {job['category']}")
     print(f"MATCH TYPE: {job['match_type']}")
@@ -626,8 +1403,13 @@ def display_job(job, date_verified=True):
     print(f"EMAILED: {'Yes' if notified else 'No'}")
 
 
+# ---------------------------------------------------------------------------
+# Main Run
+# ---------------------------------------------------------------------------
+
 matches = []
 undated_review = []
+failed_list = []
 total_jobs = 0
 successful_companies = 0
 failed_companies = 0
@@ -638,7 +1420,7 @@ title_matches = 0
 description_matches = 0
 
 for company, jobs, retrieval_error in retrieve_companies():
-    print(f"\nChecking {company['name']}...")
+    print(f"\nChecking {company['name']} ({company.get('ats', 'auto')})...")
 
     try:
         if retrieval_error is not None:
@@ -648,8 +1430,10 @@ for company, jobs, retrieval_error in retrieve_companies():
         successful_companies += 1
         print(f"Retrieved {len(jobs)} jobs.")
 
+        allow_unknown_loc = bool(company.get("allow_unknown_location", False))
+
         for job in jobs:
-            if not matches_location(job):
+            if not matches_location(job, allow_unknown=allow_unknown_loc):
                 continue
 
             relevance = score_job(job)
@@ -699,6 +1483,7 @@ for company, jobs, retrieval_error in retrieve_companies():
 
     except Exception as error:
         failed_companies += 1
+        failed_list.append((company["name"], str(error)))
         print(f"Error checking {company['name']}: {error}")
 
 matches.sort(key=lambda job: job["score"], reverse=True)
@@ -717,13 +1502,14 @@ email_error = None
 emails_sent = 0
 
 if args.dry_run:
-    print(f"Dry run: {len(pending_notifications)} jobs would be emailed.")
+    print(f"\nDry run: {len(pending_notifications)} jobs would be emailed.")
 elif pending_notifications:
     try:
         send_email(pending_notifications)
+        notified_ts = datetime.now(timezone.utc).isoformat()
         for job in pending_notifications:
             key = job["history_key"]
-            seen_jobs[key]["notified_at"] = datetime.now(timezone.utc).isoformat()
+            seen_jobs[key]["notified_at"] = notified_ts
         emails_sent = 1
     except Exception as error:
         email_error = error
@@ -732,8 +1518,10 @@ else:
     print("\nNo new matching jobs to email.")
 
 if not args.dry_run:
-    with open("seen_jobs.json", "w") as f:
+    tmp_path = "seen_jobs.json.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(seen_jobs, f, indent=2)
+    os.replace(tmp_path, "seen_jobs.json")
 
 print(f"\nFound {len(matches)} relevant jobs posted within {MAX_AGE_DAYS} days.\n")
 for job in matches:
@@ -742,6 +1530,11 @@ for job in matches:
 print(f"\nFound {len(undated_review)} relevant jobs requiring posting date review.\n")
 for job in undated_review:
     display_job(job, date_verified=False)
+
+if failed_list:
+    print("\nFAILED COMPANIES:")
+    for name, err in failed_list:
+        print(f"  - {name}: {err}")
 
 new_matches = sum(job["status"] == "FIRST DETECTED" for job in matches)
 
