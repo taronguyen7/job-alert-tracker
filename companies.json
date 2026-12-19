@@ -1832,11 +1832,6 @@
     "board": "doordashusa"
   },
   {
-    "name": "Whatnot",
-    "ats": "ashby",
-    "board": "whatnot"
-  },
-  {
     "name": "Mercari",
     "ats": "greenhouse",
     "board": "mercari"
@@ -1973,11 +1968,6 @@
     "name": "Applied Intuition",
     "ats": "ashby",
     "board": "applied"
-  },
-  {
-    "name": "Lime",
-    "ats": "ashby",
-    "board": "lime"
   },
   {
     "name": "Zipline",
@@ -2254,41 +2244,6 @@
     "board": "ovt"
   },
   {
-    "name": "Joby Aviation",
-    "ats": "icims",
-    "url": "https://careers-jobyaviation.icims.com/"
-  },
-  {
-    "name": "Gilbane",
-    "ats": "icims",
-    "url": "https://careers-gilbaneco.icims.com/"
-  },
-  {
-    "name": "DocuSign",
-    "ats": "icims",
-    "url": "https://hubcareers-docusign.icims.com/"
-  },
-  {
-    "name": "East West Bank",
-    "ats": "icims",
-    "url": "https://careers-eastwestbank.icims.com/"
-  },
-  {
-    "name": "Liberty Mutual",
-    "ats": "icims",
-    "url": "https://careers-libertymutual.icims.com/"
-  },
-  {
-    "name": "Technology Credit Union",
-    "ats": "icims",
-    "url": "https://careers-techcu.icims.com/"
-  },
-  {
-    "name": "Bio-Rad Laboratories",
-    "ats": "icims",
-    "url": "https://careers-en-biorad.icims.com/"
-  },
-  {
     "name": "Golden State Warriors",
     "ats": "teamworkonline",
     "url": "https://www.teamworkonline.com/basketball-jobs/warriors/golden-state-warriors-careers"
@@ -2319,10 +2274,5 @@
     "board": "fifththird",
     "shard": 5,
     "site": "53careers"
-  },
-  {
-    "name": "San Francisco Federal Credit Union",
-    "ats": "rss",
-    "url": "https://careers.jobscore.com/jobs/sanfranciscofederalcreditunion/feed.atom"
   }
 ]
