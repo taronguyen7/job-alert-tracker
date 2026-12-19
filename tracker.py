@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from html import unescape
@@ -34,7 +34,7 @@ parser.add_argument(
     "--workers",
     type=int,
     default=12,
-    help="Maximum parallel worker threads (default: 12).",
+    help="Maximum parallel worker threads for non-Workday sites (default: 12).",
 )
 parser.add_argument(
     "--limit",
@@ -74,16 +74,20 @@ MAX_AGE_DAYS = 30
 MIN_SCORE = 40
 cutoff = now - timedelta(days=MAX_AGE_DAYS)
 
-# Per-host pacing prevents 100+ Workday companies from all queuing behind one global lock,
-# while still keeping requests polite to each individual subdomain/host.
-WORKDAY_HOST_INTERVAL = 0.8
+# Workday rate-limits GitHub Actions runner IPs globally across *.myworkdayjobs.com,
+# so pace ALL Workday requests through one polite global gate while every other ATS
+# runs at full speed in parallel.
+WORKDAY_GLOBAL_INTERVAL = 1.6
+workday_lock = Lock()
+next_workday_time = 0.0
+
 GENERIC_HOST_INTERVAL = 0.5
 host_locks_guard = Lock()
 host_locks = {}
 host_next_time = {}
 
 DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (compatible; JobAlertTracker/2.0; +https://github.com/)"
+    "Mozilla/5.0 (compatible; JobAlertTracker/2.1; +https://github.com/)"
 )
 
 
@@ -199,6 +203,8 @@ def clean_html(value):
 
 
 def pace_request(url):
+    global next_workday_time
+
     try:
         host = urllib.parse.urlsplit(url).netloc.lower()
     except ValueError:
@@ -206,11 +212,13 @@ def pace_request(url):
     if not host:
         return
 
-    interval = (
-        WORKDAY_HOST_INTERVAL
-        if host.endswith(".myworkdayjobs.com")
-        else GENERIC_HOST_INTERVAL
-    )
+    if host.endswith(".myworkdayjobs.com"):
+        with workday_lock:
+            delay = next_workday_time - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            next_workday_time = time.monotonic() + WORKDAY_GLOBAL_INTERVAL
+        return
 
     with host_locks_guard:
         lock = host_locks.get(host)
@@ -223,7 +231,7 @@ def pace_request(url):
         delay = next_time - time.monotonic()
         if delay > 0:
             time.sleep(delay)
-        host_next_time[host] = time.monotonic() + interval
+        host_next_time[host] = time.monotonic() + GENERIC_HOST_INTERVAL
 
 
 def _decode_response(response):
@@ -232,7 +240,7 @@ def _decode_response(response):
     return raw.decode(charset, errors="replace")
 
 
-def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, max_retries=3):
+def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, max_retries=4):
     headers = {
         "User-Agent": DEFAULT_USER_AGENT,
         "Accept": accept,
@@ -246,6 +254,8 @@ def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, m
         headers["Content-Type"] = "application/json"
         body = json.dumps(payload).encode("utf-8")
 
+    is_workday = ".myworkdayjobs.com" in url.lower()
+
     for attempt in range(max_retries):
         try:
             pace_request(url)
@@ -257,9 +267,14 @@ def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, m
             if error.code not in [429, 500, 502, 503, 504] or attempt == max_retries - 1:
                 raise
             retry_after = error.headers.get("Retry-After")
-            wait_seconds = 2 ** (attempt + 1)
+            wait_seconds = (3 * (2 ** attempt)) if is_workday else (2 ** (attempt + 1))
             if retry_after and retry_after.isdigit():
-                wait_seconds = min(int(retry_after), 30)
+                wait_seconds = min(int(retry_after), 45)
+            # Push back the global Workday timer so other calls cool off too.
+            if is_workday and error.code == 429:
+                global next_workday_time
+                with workday_lock:
+                    next_workday_time = max(next_workday_time, time.monotonic() + wait_seconds)
             print(f"Temporary HTTP error {error.code} for {url}. Retrying in {wait_seconds}s...")
             time.sleep(wait_seconds)
 
@@ -392,25 +407,23 @@ def get_smartrecruiters_jobs(company):
             return jobs
 
 
-def get_workday_jobs(company, first_page=None):
+def get_workday_jobs(company):
     board = company["board"]
     site = company["site"]
     origin = f"https://{board}.wd{company['shard']}.myworkdayjobs.com"
     base = f"{origin}/wday/cxs/{board}/{site}"
+    max_pages = int(company.get("max_pages", 10))
     jobs = []
     offset = 0
 
-    while True:
+    for page_num in range(max_pages):
         try:
-            if offset == 0 and first_page is not None:
-                page = first_page
-            else:
-                page = fetch_json(f"{base}/jobs", {
-                    "appliedFacets": company.get("appliedFacets") or {},
-                    "limit": 20,
-                    "offset": offset,
-                    "searchText": company.get("searchText") or "",
-                })
+            page = fetch_json(f"{base}/jobs", {
+                "appliedFacets": company.get("appliedFacets") or {},
+                "limit": 20,
+                "offset": offset,
+                "searchText": company.get("searchText") or "",
+            })
         except urllib.error.HTTPError as error:
             if error.code != 429 or offset == 0:
                 raise
@@ -421,11 +434,13 @@ def get_workday_jobs(company, first_page=None):
             return jobs
 
         entries = page.get("jobPostings") or []
+        if not entries:
+            return jobs
 
+        all_old_on_page = True
         for entry in entries:
             path = entry.get("externalPath")
             if not path:
-                print(f"{company['name']}: skipped a Workday listing with no job link.")
                 continue
 
             label = entry.get("postedOn") or ""
@@ -435,11 +450,16 @@ def get_workday_jobs(company, first_page=None):
             if label.lower() in {"posted today", "posted yesterday"}:
                 days = int(label.lower() == "posted yesterday")
                 posted = (now - timedelta(days=days)).isoformat()
+                all_old_on_page = False
             elif relative_date and not relative_date[2]:
-                posted = (now - timedelta(days=int(relative_date[1]))).isoformat()
-
-            if relative_date and relative_date[2] and int(relative_date[1]) >= MAX_AGE_DAYS:
+                days = int(relative_date[1])
+                posted = (now - timedelta(days=days)).isoformat()
+                if days < MAX_AGE_DAYS:
+                    all_old_on_page = False
+            elif relative_date and relative_date[2] and int(relative_date[1]) >= MAX_AGE_DAYS:
                 continue
+            else:
+                all_old_on_page = False
 
             job = {
                 "id": (entry.get("bulletFields") or [path])[0],
@@ -473,8 +493,10 @@ def get_workday_jobs(company, first_page=None):
             jobs.append(job)
 
         offset += len(entries)
-        if not entries or offset >= page.get("total", 0):
+        if offset >= page.get("total", 0) or (page_num >= 1 and all_old_on_page):
             return jobs
+
+    return jobs
 
 
 def get_workable_jobs(company):
@@ -808,7 +830,6 @@ def _infer_title_from_url(url):
 
 
 def parse_html_job_links(html, base_url, company):
-    """Fallback HTML extractor for custom career sites without an ATS API or JSON-LD."""
     extractor = LinkExtractor()
     extractor.feed(html)
 
@@ -860,7 +881,6 @@ def parse_html_job_links(html, base_url, company):
 
 
 def enrich_custom_job_detail(job, company):
-    """Optionally fetches a custom job's detail page for JSON-LD or meta info."""
     if not company.get("fetch_details", True):
         return job
     if job.get("description") and job.get("location"):
@@ -889,7 +909,6 @@ def enrich_custom_job_detail(job, company):
 
 
 def _detect_ats_from_html(html, url):
-    """Checks a custom career page for embedded ATS links/tokens."""
     combined = f"{url}\n{html}"
 
     patterns = [
@@ -969,14 +988,6 @@ def get_sitemap_jobs(company):
 
 
 def get_custom_site_jobs(company):
-    """
-    Universal adapter for custom company career sites.
-    Order:
-      1. If XML (RSS/Atom/Sitemap), parse directly.
-      2. If HTML embeds/redirects to a supported ATS board, delegate automatically.
-      3. Parse Schema.org JSON-LD JobPosting blocks.
-      4. Extract job links from HTML and optionally enrich detail pages.
-    """
     url = company["url"]
     text, final_url = fetch_text(url)
 
@@ -1179,6 +1190,12 @@ EXCLUDED_TITLE_KEYWORDS = sorted(set(
     + [w.lower() for w in filters.get("exclude_titles", [])]
 ))
 
+ALL_RELEVANT_TITLE_KEYWORDS = sorted(set(
+    DIRECT_TITLE_KEYWORDS
+    + TITLE_KEYWORDS
+    + [t.lower() for t in filters.get("titles", [])]
+))
+
 
 def contains_keyword(text, keyword):
     pattern = r"(?<!\w)" + re.escape(keyword.lower()) + r"(?!\w)"
@@ -1254,15 +1271,23 @@ def matches_location(job, allow_unknown=False):
     location = (job.get("location") or "").strip().lower()
     if not location:
         return allow_unknown
+
+    # Prevent San Jose, Costa Rica ("san jose, cr") from matching Bay Area San Jose, CA.
+    if re.search(r"san jose\s*,\s*(?:cr\b|costa rica\b)", location):
+        cleaned = re.sub(r"san jose\s*,\s*(?:cr\b|costa rica\b)", "", location)
+        return any(keyword.lower() in cleaned for keyword in filters["locations"])
+
     return any(keyword.lower() in location for keyword in filters["locations"])
 
 
 def needs_posting_detail(job, location_unknown=False):
-    return (
-        (location_unknown or matches_location(job))
-        and recent_or_undated(job["published_at"])
-        and not find_keywords(job["title"], EXCLUDED_TITLE_KEYWORDS)
-    )
+    """Only fetch expensive detail pages (Workday/SmartRecruiters) when title looks relevant."""
+    title = job.get("title") or ""
+    if find_keywords(title, EXCLUDED_TITLE_KEYWORDS):
+        return False
+    if not find_keywords(title, ALL_RELEVANT_TITLE_KEYWORDS):
+        return False
+    return (location_unknown or matches_location(job)) and recent_or_undated(job["published_at"])
 
 
 # ---------------------------------------------------------------------------
@@ -1335,46 +1360,19 @@ def retrieve_company(company):
 
 
 def retrieve_companies():
-    def fetch_workday_first_page(company):
-        board = company["board"]
-        site = company["site"]
-        origin = f"https://{board}.wd{company['shard']}.myworkdayjobs.com"
-        base = f"{origin}/wday/cxs/{board}/{site}"
-        return fetch_json(f"{base}/jobs", {
-            "appliedFacets": company.get("appliedFacets") or {},
-            "limit": 20,
-            "offset": 0,
-            "searchText": company.get("searchText") or "",
-        })
-
-    def finish_workday_board(company, first_page_request):
-        try:
-            first_page = first_page_request.result()
-            jobs = get_workday_jobs(company, first_page=first_page)
-            return company, jobs, None
-        except Exception as error:
-            return company, [], error
+    # Run non-Workday boards in full parallel, while Workday runs politely one-by-one
+    # through the global rate gate so Workday doesn't 429 the runner IP.
+    workday_companies = [c for c in companies if (c.get("ats") or "").lower() == "workday"]
+    other_companies = [c for c in companies if (c.get("ats") or "").lower() != "workday"]
 
     max_workers = max(1, min(args.workers, 32))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        first_pages = {}
-        results = {}
+        futures = [executor.submit(retrieve_company, c) for c in other_companies]
+        for future in futures:
+            yield future.result()
 
-        for index, company in enumerate(companies):
-            if (company.get("ats") or "").lower() == "workday":
-                first_pages[index] = executor.submit(fetch_workday_first_page, company)
-            else:
-                results[index] = executor.submit(retrieve_company, company)
-
-        wait(first_pages.values())
-
-        for index, first_page_request in first_pages.items():
-            results[index] = executor.submit(
-                finish_workday_board, companies[index], first_page_request
-            )
-
-        for index in range(len(companies)):
-            yield results[index].result()
+    for company in workday_companies:
+        yield retrieve_company(company)
 
 
 def display_job(job, date_verified=True):
