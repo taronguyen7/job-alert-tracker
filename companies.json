@@ -1398,5 +1398,215 @@
     "name": "Zscaler",
     "ats": "greenhouse",
     "board": "zscaler"
+  },
+  {
+    "name": "Boeing",
+    "ats": "workday",
+    "board": "boeing",
+    "shard": 1,
+    "site": "EXTERNAL_CAREERS"
+  },
+  {
+    "name": "Cadence Design Systems",
+    "ats": "workday",
+    "board": "cadence",
+    "shard": 1,
+    "site": "External_Careers"
+  },
+  {
+    "name": "Coca-Cola",
+    "ats": "workday",
+    "board": "coke",
+    "shard": 1,
+    "site": "coca-cola-careers"
+  },
+  {
+    "name": "Exelixis",
+    "ats": "workday",
+    "board": "exelixis",
+    "shard": 1,
+    "site": "Exel"
+  },
+  {
+    "name": "KLA",
+    "ats": "workday",
+    "board": "kla",
+    "shard": 1,
+    "site": "Search"
+  },
+  {
+    "name": "Marvell Technology",
+    "ats": "workday",
+    "board": "marvell",
+    "shard": 1,
+    "site": "MarvellCareers"
+  },
+  {
+    "name": "Medtronic",
+    "ats": "workday",
+    "board": "medtronic",
+    "shard": 1,
+    "site": "MedtronicCareers"
+  },
+  {
+    "name": "Morgan Stanley",
+    "ats": "workday",
+    "board": "ms",
+    "shard": 5,
+    "site": "External"
+  },
+  {
+    "name": "Prologis",
+    "ats": "workday",
+    "board": "prologis",
+    "shard": 5,
+    "site": "Prologis_External_Careers"
+  },
+  {
+    "name": "State Street",
+    "ats": "workday",
+    "board": "statestreet",
+    "shard": 1,
+    "site": "Global"
+  },
+  {
+    "name": "TJX Companies",
+    "ats": "workday",
+    "board": "tjx",
+    "shard": 1,
+    "site": "TJX_EXTERNAL"
+  },
+  {
+    "name": "Wells Fargo",
+    "ats": "workday",
+    "board": "wf",
+    "shard": 1,
+    "site": "WellsFargoJobs"
+  },
+  {
+    "name": "PayPal",
+    "ats": "workday",
+    "board": "paypal",
+    "shard": 1,
+    "site": "jobs"
+  },
+  {
+    "name": "PNC Financial Services",
+    "ats": "workday",
+    "board": "pnc",
+    "shard": 5,
+    "site": "external"
+  },
+  {
+    "name": "Cushman & Wakefield",
+    "ats": "workday",
+    "board": "cw",
+    "shard": 1,
+    "site": "External"
+  },
+  {
+    "name": "Northrop Grumman",
+    "ats": "workday",
+    "board": "ngc",
+    "shard": 1,
+    "site": "Northrop_Grumman_External_Site"
+  },
+  {
+    "name": "Abbott",
+    "ats": "workday",
+    "board": "abbott",
+    "shard": 5,
+    "site": "abbottcareers"
+  },
+  {
+    "name": "DataRobot",
+    "ats": "workday",
+    "board": "datarobot",
+    "shard": 1,
+    "site": "DataRobot_External_Careers"
+  },
+  {
+    "name": "Qualys",
+    "ats": "workday",
+    "board": "qualys",
+    "shard": 5,
+    "site": "Careers"
+  },
+  {
+    "name": "Proofpoint",
+    "ats": "workday",
+    "board": "proofpoint",
+    "shard": 5,
+    "site": "ProofpointCareers"
+  },
+  {
+    "name": "Broadcom",
+    "ats": "workday",
+    "board": "broadcom",
+    "shard": 1,
+    "site": "External_Career"
+  },
+  {
+    "name": "Micron Technology",
+    "ats": "workday",
+    "board": "micron",
+    "shard": 1,
+    "site": "External"
+  },
+  {
+    "name": "UPS",
+    "ats": "workday",
+    "board": "hcmportal",
+    "shard": 5,
+    "site": "Search"
+  },
+  {
+    "name": "Levi Strauss & Co.",
+    "ats": "workday",
+    "board": "levistraussandco",
+    "shard": 5,
+    "site": "External"
+  },
+  {
+    "name": "Nordstrom",
+    "ats": "workday",
+    "board": "nordstrom",
+    "shard": 501,
+    "site": "nordstrom_careers"
+  },
+  {
+    "name": "Petco",
+    "ats": "workday",
+    "board": "petco",
+    "shard": 504,
+    "site": "External"
+  },
+  {
+    "name": "Pixar",
+    "ats": "workday",
+    "board": "pixar",
+    "shard": 501,
+    "site": "Pixar_External_Career_Site"
+  },
+  {
+    "name": "Bloom Energy",
+    "ats": "workday",
+    "board": "bloomenergy",
+    "shard": 1,
+    "site": "BloomEnergyCareers"
+  },
+  {
+    "name": "Swinerton",
+    "ats": "workday",
+    "board": "swinerton",
+    "shard": 1,
+    "site": "SMC"
+  },
+  {
+    "name": "Robert Half",
+    "ats": "workday",
+    "board": "roberthalf",
+    "shard": 1,
+    "site": "RobertHalfCareers"
   }
 ]
