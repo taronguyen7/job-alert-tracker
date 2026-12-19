@@ -96,7 +96,7 @@ host_locks = {}
 host_next_time = {}
 
 DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (compatible; JobAlertTracker/2.3; +https://github.com/)"
+    "Mozilla/5.0 (compatible; JobAlertTracker/2.4; +https://github.com/)"
 )
 
 
@@ -651,14 +651,15 @@ def get_oracle_jobs(company):
     site = company.get("site", "CX_1")
     base = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
     jobs = []
+    max_pages = int(company.get("max_pages", 4))
     offset = 0
     limit = 25
 
-    while True:
+    for _ in range(max_pages):
         params = urllib.parse.urlencode({
             "onlyData": "true",
             "expand": "requisitionList.secondaryLocations,flexFieldsFacet.values",
-            "finder": f"findReqs;siteNumber={site},facetsList=LOCATIONS,limit={limit},offset={offset}",
+            "finder": f"findReqs;siteNumber={site},facetsList=LOCATIONS,limit={limit},offset={offset},sortBy=POSTING_DATES_DESC",
         })
         data = fetch_json(f"{base}?{params}")
         items = data.get("items") or []
@@ -685,6 +686,110 @@ def get_oracle_jobs(company):
         offset += len(req_list)
         if not req_list or offset >= total:
             return jobs
+
+    return jobs
+
+
+
+
+def get_jobvite_jobs(company):
+    """Jobvite public board HTML parser (stdlib only)."""
+    board = company["board"].strip("/")
+    url = company.get("url") or f"https://jobs.jobvite.com/{board}/jobs"
+    html_text, final_url = fetch_text(url, timeout=20)
+    parser = LinkExtractor()
+    parser.feed(html_text)
+    jobs = []
+    seen_urls = set()
+    pattern = re.compile(rf"/{re.escape(board)}/job/([A-Za-z0-9_-]+)", re.I)
+
+    for href, text in parser.links:
+        if not text:
+            continue
+        full_url = urllib.parse.urljoin(final_url, href).split("?")[0]
+        match = pattern.search(urllib.parse.urlsplit(full_url).path)
+        if not match or full_url in seen_urls:
+            continue
+        seen_urls.add(full_url)
+        jobs.append({
+            "id": match.group(1),
+            "title": text,
+            "location": "",
+            "url": full_url,
+            "published_at": None,
+            "description": "",
+            "date_source": "Jobvite board",
+        })
+
+    return jobs
+
+
+def get_icims_jobs(company):
+    """iCIMS public career portal HTML parser using in_iframe=1."""
+    base_url = company["url"].rstrip("/")
+    parsed = urllib.parse.urlsplit(base_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    search_url = f"{origin}/jobs/search?ss=1&in_iframe=1"
+    html_text, final_url = fetch_text(search_url, timeout=20)
+    parser = LinkExtractor()
+    parser.feed(html_text)
+    jobs = []
+    seen_urls = set()
+    pattern = re.compile(r"/jobs/(\d+)/[^/]+/job", re.I)
+
+    for href, text in parser.links:
+        title = re.sub(r"^Job Title\s*", "", text or "").strip()
+        if not title or title.lower() in {"apply", "apply now", "view"}:
+            continue
+        full_url = urllib.parse.urljoin(final_url, href).split("?")[0]
+        match = pattern.search(urllib.parse.urlsplit(full_url).path)
+        if not match or full_url in seen_urls:
+            continue
+        seen_urls.add(full_url)
+        jobs.append({
+            "id": match.group(1),
+            "title": title,
+            "location": "",
+            "url": full_url,
+            "published_at": None,
+            "description": "",
+            "date_source": "iCIMS portal",
+        })
+
+    return jobs
+
+
+def get_teamworkonline_jobs(company):
+    """TeamWork Online public sports-team job board HTML parser."""
+    url = company["url"]
+    html_text, final_url = fetch_text(url, timeout=20)
+    parser = LinkExtractor()
+    parser.feed(html_text)
+    jobs = []
+    seen_urls = set()
+    pattern = re.compile(r"-(\d{6,})$")
+
+    for href, text in parser.links:
+        title = (text or "").strip()
+        if not title or len(title) < 4:
+            continue
+        full_url = urllib.parse.urljoin(final_url, href).split("?")[0]
+        path = urllib.parse.urlsplit(full_url).path
+        match = pattern.search(path)
+        if not match or full_url in seen_urls:
+            continue
+        seen_urls.add(full_url)
+        jobs.append({
+            "id": match.group(1),
+            "title": title,
+            "location": "",
+            "url": full_url,
+            "published_at": None,
+            "description": "",
+            "date_source": "TeamWork Online",
+        })
+
+    return jobs
 
 
 # ---------------------------------------------------------------------------
@@ -1122,6 +1227,15 @@ def get_jobs(company):
         return get_breezy_jobs(company)
     if ats == "oracle":
         return get_oracle_jobs(company)
+
+    if ats == "jobvite":
+        return get_jobvite_jobs(company)
+
+    if ats == "icims":
+        return get_icims_jobs(company)
+
+    if ats == "teamworkonline":
+        return get_teamworkonline_jobs(company)
     if ats == "rss":
         return get_rss_jobs(company)
     if ats == "sitemap":
