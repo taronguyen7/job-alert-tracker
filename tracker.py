@@ -42,6 +42,11 @@ parser.add_argument(
     default=None,
     help="Check only the first N companies. Useful for quick tests.",
 )
+parser.add_argument(
+    "--all-workday",
+    action="store_true",
+    help="Check every Workday board instead of rotating batches.",
+)
 args = parser.parse_args()
 
 with open("companies.json", encoding="utf-8") as f:
@@ -74,20 +79,16 @@ MAX_AGE_DAYS = 30
 MIN_SCORE = 40
 cutoff = now - timedelta(days=MAX_AGE_DAYS)
 
-# Pace Workday per shard (wd1, wd3, wd5, wd12, wd501, ...) so different clusters
-# run concurrently while keeping each shard polite and fast.
-WORKDAY_SHARD_INTERVAL = 0.6
+# Workday rate-limits GitHub Actions IPs GLOBALLY across all *.myworkdayjobs.com
+# shards, so check a rotating slice of Workday boards each run through one polite
+# global gate while every non-Workday board runs at full speed in parallel.
+WORKDAY_GLOBAL_INTERVAL = 1.2
+WORKDAY_BATCH_SIZE = 25
 WORKDAY_DEFAULT_MAX_PAGES = 4
 WORKDAY_EARLY_STOP_DAYS = 7
-WORKDAY_MAX_DETAIL_FETCHES = 6
-workday_shard_locks_guard = Lock()
-workday_shard_locks = {}
-workday_shard_next_time = {}
-
-
-def _workday_shard_key(host):
-    match = re.search(r"\.(wd\d+)\.myworkdayjobs\.com$", host)
-    return match.group(1) if match else "wd_default"
+WORKDAY_MAX_DETAIL_FETCHES = 5
+workday_lock = Lock()
+next_workday_time = 0.0
 
 GENERIC_HOST_INTERVAL = 0.5
 host_locks_guard = Lock()
@@ -95,7 +96,7 @@ host_locks = {}
 host_next_time = {}
 
 DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (compatible; JobAlertTracker/2.2; +https://github.com/)"
+    "Mozilla/5.0 (compatible; JobAlertTracker/2.3; +https://github.com/)"
 )
 
 
@@ -219,18 +220,12 @@ def pace_request(url):
         return
 
     if host.endswith(".myworkdayjobs.com"):
-        shard_key = _workday_shard_key(host)
-        with workday_shard_locks_guard:
-            lock = workday_shard_locks.get(shard_key)
-            if lock is None:
-                lock = Lock()
-                workday_shard_locks[shard_key] = lock
-        with lock:
-            next_time = workday_shard_next_time.get(shard_key, 0.0)
-            delay = next_time - time.monotonic()
+        global next_workday_time
+        with workday_lock:
+            delay = next_workday_time - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            workday_shard_next_time[shard_key] = time.monotonic() + WORKDAY_SHARD_INTERVAL
+            next_workday_time = time.monotonic() + WORKDAY_GLOBAL_INTERVAL
         return
 
     with host_locks_guard:
@@ -284,17 +279,11 @@ def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, m
             wait_seconds = min(2 * (attempt + 1), 6) if is_workday else (2 ** (attempt + 1))
             if retry_after and retry_after.isdigit():
                 wait_seconds = min(int(retry_after), 8 if is_workday else 45)
-            # Push back only this shard's timer so other Workday shards keep moving.
+            # Push back the global Workday timer so Workday cools off cleanly.
             if is_workday and error.code == 429:
-                host = urllib.parse.urlsplit(url).netloc.lower()
-                shard_key = _workday_shard_key(host)
-                with workday_shard_locks_guard:
-                    lock = workday_shard_locks.setdefault(shard_key, Lock())
-                with lock:
-                    workday_shard_next_time[shard_key] = max(
-                        workday_shard_next_time.get(shard_key, 0.0),
-                        time.monotonic() + wait_seconds,
-                    )
+                global next_workday_time
+                with workday_lock:
+                    next_workday_time = max(next_workday_time, time.monotonic() + wait_seconds)
             print(f"Temporary HTTP error {error.code} for {url}. Retrying in {wait_seconds}s...")
             time.sleep(wait_seconds)
 
@@ -1383,11 +1372,26 @@ def retrieve_company(company):
         return company, [], error
 
 
+def _select_workday_batch(workday_companies):
+    if args.all_workday or len(workday_companies) <= WORKDAY_BATCH_SIZE:
+        return workday_companies
+    num_groups = (len(workday_companies) + WORKDAY_BATCH_SIZE - 1) // WORKDAY_BATCH_SIZE
+    group_idx = int(now.timestamp() // 3600) % num_groups
+    selected = [c for i, c in enumerate(workday_companies) if i % num_groups == group_idx]
+    print(
+        f"Workday rotation: checking batch {group_idx + 1}/{num_groups} "
+        f"({len(selected)} of {len(workday_companies)} Workday companies this hour; "
+        f"full cycle every {num_groups} hours)."
+    )
+    return selected
+
+
 def retrieve_companies():
-    # Run non-Workday boards in full parallel, while Workday runs politely one-by-one
-    # through the global rate gate so Workday doesn't 429 the runner IP.
+    # Run ALL non-Workday boards in full parallel, while Workday checks one rotating
+    # batch per hour sequentially through the global rate gate.
     workday_companies = [c for c in companies if (c.get("ats") or "").lower() == "workday"]
     other_companies = [c for c in companies if (c.get("ats") or "").lower() != "workday"]
+    selected_workday = _select_workday_batch(workday_companies)
 
     max_workers = max(1, min(args.workers, 32))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -1395,7 +1399,7 @@ def retrieve_companies():
         for future in futures:
             yield future.result()
 
-    for company in workday_companies:
+    for company in selected_workday:
         yield retrieve_company(company)
 
 
