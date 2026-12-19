@@ -556,8 +556,17 @@
   },
   {
     "name": "Accenture",
-    "ats": "pinpoint",
-    "board": "accenture"
+    "ats": "workday",
+    "board": "accenture",
+    "shard": 103,
+    "site": "AccentureCareers"
+  },
+  {
+    "name": "Adobe",
+    "ats": "workday",
+    "board": "adobe",
+    "shard": 5,
+    "site": "external_experienced"
   },
   {
     "name": "Adyen",
@@ -593,11 +602,6 @@
     "name": "Allbirds",
     "ats": "pinpoint",
     "board": "allbirds"
-  },
-  {
-    "name": "Allstate",
-    "ats": "bamboohr",
-    "board": "allstate"
   },
   {
     "name": "Alumis",
@@ -651,8 +655,10 @@
   },
   {
     "name": "BlackRock",
-    "ats": "bamboohr",
-    "board": "blackrock"
+    "ats": "workday",
+    "board": "blackrock",
+    "shard": 1,
+    "site": "BlackRock_Professional"
   },
   {
     "name": "Blend",
@@ -705,6 +711,13 @@
     "board": "chime"
   },
   {
+    "name": "Cisco",
+    "ats": "workday",
+    "board": "cisco",
+    "shard": 5,
+    "site": "Cisco_Careers"
+  },
+  {
     "name": "Cloudflare",
     "ats": "greenhouse",
     "board": "cloudflare"
@@ -723,11 +736,6 @@
     "name": "Cohere",
     "ats": "ashby",
     "board": "cohere"
-  },
-  {
-    "name": "Coherent",
-    "ats": "bamboohr",
-    "board": "coherent"
   },
   {
     "name": "Coinbase",
@@ -810,6 +818,13 @@
     "board": "envoy"
   },
   {
+    "name": "Etsy",
+    "ats": "workday",
+    "board": "etsy",
+    "shard": 5,
+    "site": "Etsy_Careers"
+  },
+  {
     "name": "Expeditors",
     "ats": "smartrecruiters",
     "board": "expeditors"
@@ -818,11 +833,6 @@
     "name": "Faire",
     "ats": "greenhouse",
     "board": "faire"
-  },
-  {
-    "name": "Farmers Insurance",
-    "ats": "breezy",
-    "board": "farmersinsurance"
   },
   {
     "name": "Figma",
@@ -870,6 +880,13 @@
     "board": "geico"
   },
   {
+    "name": "Gilead Sciences",
+    "ats": "workday",
+    "board": "gilead",
+    "shard": 1,
+    "site": "gileadcareers"
+  },
+  {
     "name": "GitLab",
     "ats": "greenhouse",
     "board": "gitlab"
@@ -885,16 +902,6 @@
     "board": "gong"
   },
   {
-    "name": "Google",
-    "ats": "breezy",
-    "board": "google"
-  },
-  {
-    "name": "Grant Thornton",
-    "ats": "recruitee",
-    "board": "grantthornton"
-  },
-  {
     "name": "Gusto",
     "ats": "greenhouse",
     "board": "gusto"
@@ -903,6 +910,13 @@
     "name": "Harness",
     "ats": "pinpoint",
     "board": "harness"
+  },
+  {
+    "name": "Hewlett Packard Enterprise",
+    "ats": "workday",
+    "board": "hpe",
+    "shard": 5,
+    "site": "Jobsathpe"
   },
   {
     "name": "Hex",
@@ -930,6 +944,13 @@
     "board": "huggingface"
   },
   {
+    "name": "Illumina",
+    "ats": "workday",
+    "board": "illumina",
+    "shard": 1,
+    "site": "illumina-careers"
+  },
+  {
     "name": "Illumio",
     "ats": "ashby",
     "board": "illumio"
@@ -938,6 +959,13 @@
     "name": "Instacart",
     "ats": "greenhouse",
     "board": "instacart"
+  },
+  {
+    "name": "Intel",
+    "ats": "workday",
+    "board": "intel",
+    "shard": 1,
+    "site": "External"
   },
   {
     "name": "Intercom",
@@ -960,11 +988,6 @@
     "board": "klaviyo"
   },
   {
-    "name": "KPMG",
-    "ats": "pinpoint",
-    "board": "kpmg"
-  },
-  {
     "name": "Labelbox",
     "ats": "greenhouse",
     "board": "labelbox"
@@ -978,11 +1001,6 @@
     "name": "Lightmatter",
     "ats": "greenhouse",
     "board": "lightmatter"
-  },
-  {
-    "name": "LinkedIn",
-    "ats": "lever",
-    "board": "linkedin"
   },
   {
     "name": "Loft Orbital",
@@ -1000,14 +1018,16 @@
     "board": "lyft"
   },
   {
+    "name": "Mastercard",
+    "ats": "workday",
+    "board": "mastercard",
+    "shard": 1,
+    "site": "CorporateCareers"
+  },
+  {
     "name": "Mercury",
     "ats": "greenhouse",
     "board": "mercury"
-  },
-  {
-    "name": "Meta",
-    "ats": "recruitee",
-    "board": "meta"
   },
   {
     "name": "Miro",
@@ -1053,6 +1073,13 @@
     "name": "Nuro",
     "ats": "greenhouse",
     "board": "nuro"
+  },
+  {
+    "name": "NVIDIA",
+    "ats": "workday",
+    "board": "nvidia",
+    "shard": 5,
+    "site": "NVIDIAExternalCareerSite"
   },
   {
     "name": "Okta",
@@ -1105,9 +1132,18 @@
     "board": "poshmark"
   },
   {
-    "name": "Protiviti",
-    "ats": "recruitee",
-    "board": "protiviti"
+    "name": "PwC",
+    "ats": "workday",
+    "board": "pwc",
+    "shard": 3,
+    "site": "US_Experienced_Careers"
+  },
+  {
+    "name": "Qualcomm",
+    "ats": "workday",
+    "board": "qualcomm",
+    "shard": 12,
+    "site": "External"
   },
   {
     "name": "Ramp",
@@ -1156,8 +1192,10 @@
   },
   {
     "name": "Salesforce",
-    "ats": "bamboohr",
-    "board": "salesforce"
+    "ats": "workday",
+    "board": "salesforce",
+    "shard": 12,
+    "site": "External_Career_Site"
   },
   {
     "name": "Samsara",
@@ -1185,11 +1223,6 @@
     "board": "serverobotics"
   },
   {
-    "name": "Shopify",
-    "ats": "pinpoint",
-    "board": "shopify"
-  },
-  {
     "name": "Sigma Computing",
     "ats": "greenhouse",
     "board": "sigmacomputing"
@@ -1203,6 +1236,13 @@
     "name": "Skydio",
     "ats": "ashby",
     "board": "skydio"
+  },
+  {
+    "name": "Snap",
+    "ats": "workday",
+    "board": "snapchat",
+    "shard": 1,
+    "site": "snap"
   },
   {
     "name": "Snorkel AI",
@@ -1226,8 +1266,10 @@
   },
   {
     "name": "Stanford Health Care",
-    "ats": "bamboohr",
-    "board": "stanfordhealthcare"
+    "ats": "workday",
+    "board": "stanfordmedicine",
+    "shard": 115,
+    "site": "SHC_External_Career_Site"
   },
   {
     "name": "Stripe",
@@ -1255,6 +1297,13 @@
     "board": "tanium"
   },
   {
+    "name": "Target",
+    "ats": "workday",
+    "board": "target",
+    "shard": 5,
+    "site": "targetcareers"
+  },
+  {
     "name": "Together AI",
     "ats": "greenhouse",
     "board": "togetherai"
@@ -1271,8 +1320,10 @@
   },
   {
     "name": "Unilever",
-    "ats": "bamboohr",
-    "board": "unilever"
+    "ats": "workday",
+    "board": "unilever",
+    "shard": 3,
+    "site": "Unilever_Experienced_Professionals"
   },
   {
     "name": "Upgrade",
@@ -1296,8 +1347,10 @@
   },
   {
     "name": "Walmart",
-    "ats": "bamboohr",
-    "board": "walmart"
+    "ats": "workday",
+    "board": "walmart",
+    "shard": 504,
+    "site": "WalmartExternal"
   },
   {
     "name": "Waymo",
@@ -1323,6 +1376,13 @@
     "name": "Wise",
     "ats": "greenhouse",
     "board": "wise"
+  },
+  {
+    "name": "Workday",
+    "ats": "workday",
+    "board": "workday",
+    "shard": 5,
+    "site": "Workday"
   },
   {
     "name": "Writer",
