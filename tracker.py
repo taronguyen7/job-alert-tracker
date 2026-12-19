@@ -74,12 +74,20 @@ MAX_AGE_DAYS = 30
 MIN_SCORE = 40
 cutoff = now - timedelta(days=MAX_AGE_DAYS)
 
-# Workday rate-limits GitHub Actions runner IPs globally across *.myworkdayjobs.com,
-# so pace ALL Workday requests through one polite global gate while every other ATS
-# runs at full speed in parallel.
-WORKDAY_GLOBAL_INTERVAL = 1.6
-workday_lock = Lock()
-next_workday_time = 0.0
+# Pace Workday per shard (wd1, wd3, wd5, wd12, wd501, ...) so different clusters
+# run concurrently while keeping each shard polite and fast.
+WORKDAY_SHARD_INTERVAL = 0.6
+WORKDAY_DEFAULT_MAX_PAGES = 4
+WORKDAY_EARLY_STOP_DAYS = 7
+WORKDAY_MAX_DETAIL_FETCHES = 6
+workday_shard_locks_guard = Lock()
+workday_shard_locks = {}
+workday_shard_next_time = {}
+
+
+def _workday_shard_key(host):
+    match = re.search(r"\.(wd\d+)\.myworkdayjobs\.com$", host)
+    return match.group(1) if match else "wd_default"
 
 GENERIC_HOST_INTERVAL = 0.5
 host_locks_guard = Lock()
@@ -87,7 +95,7 @@ host_locks = {}
 host_next_time = {}
 
 DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (compatible; JobAlertTracker/2.1; +https://github.com/)"
+    "Mozilla/5.0 (compatible; JobAlertTracker/2.2; +https://github.com/)"
 )
 
 
@@ -203,8 +211,6 @@ def clean_html(value):
 
 
 def pace_request(url):
-    global next_workday_time
-
     try:
         host = urllib.parse.urlsplit(url).netloc.lower()
     except ValueError:
@@ -213,11 +219,18 @@ def pace_request(url):
         return
 
     if host.endswith(".myworkdayjobs.com"):
-        with workday_lock:
-            delay = next_workday_time - time.monotonic()
+        shard_key = _workday_shard_key(host)
+        with workday_shard_locks_guard:
+            lock = workday_shard_locks.get(shard_key)
+            if lock is None:
+                lock = Lock()
+                workday_shard_locks[shard_key] = lock
+        with lock:
+            next_time = workday_shard_next_time.get(shard_key, 0.0)
+            delay = next_time - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            next_workday_time = time.monotonic() + WORKDAY_GLOBAL_INTERVAL
+            workday_shard_next_time[shard_key] = time.monotonic() + WORKDAY_SHARD_INTERVAL
         return
 
     with host_locks_guard:
@@ -255,8 +268,9 @@ def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, m
         body = json.dumps(payload).encode("utf-8")
 
     is_workday = ".myworkdayjobs.com" in url.lower()
+    effective_retries = min(max_retries, 2) if is_workday else max_retries
 
-    for attempt in range(max_retries):
+    for attempt in range(effective_retries):
         try:
             pace_request(url)
             request = urllib.request.Request(url, data=body, headers=headers)
@@ -264,17 +278,23 @@ def fetch_raw(url, payload=None, accept="*/*", timeout=30, extra_headers=None, m
                 return _decode_response(response), response.geturl()
 
         except urllib.error.HTTPError as error:
-            if error.code not in [429, 500, 502, 503, 504] or attempt == max_retries - 1:
+            if error.code not in [429, 500, 502, 503, 504] or attempt == effective_retries - 1:
                 raise
             retry_after = error.headers.get("Retry-After")
-            wait_seconds = (3 * (2 ** attempt)) if is_workday else (2 ** (attempt + 1))
+            wait_seconds = min(2 * (attempt + 1), 6) if is_workday else (2 ** (attempt + 1))
             if retry_after and retry_after.isdigit():
-                wait_seconds = min(int(retry_after), 45)
-            # Push back the global Workday timer so other calls cool off too.
+                wait_seconds = min(int(retry_after), 8 if is_workday else 45)
+            # Push back only this shard's timer so other Workday shards keep moving.
             if is_workday and error.code == 429:
-                global next_workday_time
-                with workday_lock:
-                    next_workday_time = max(next_workday_time, time.monotonic() + wait_seconds)
+                host = urllib.parse.urlsplit(url).netloc.lower()
+                shard_key = _workday_shard_key(host)
+                with workday_shard_locks_guard:
+                    lock = workday_shard_locks.setdefault(shard_key, Lock())
+                with lock:
+                    workday_shard_next_time[shard_key] = max(
+                        workday_shard_next_time.get(shard_key, 0.0),
+                        time.monotonic() + wait_seconds,
+                    )
             print(f"Temporary HTTP error {error.code} for {url}. Retrying in {wait_seconds}s...")
             time.sleep(wait_seconds)
 
@@ -412,7 +432,8 @@ def get_workday_jobs(company):
     site = company["site"]
     origin = f"https://{board}.wd{company['shard']}.myworkdayjobs.com"
     base = f"{origin}/wday/cxs/{board}/{site}"
-    max_pages = int(company.get("max_pages", 10))
+    max_pages = int(company.get("max_pages", WORKDAY_DEFAULT_MAX_PAGES))
+    detail_fetches = 0
     jobs = []
     offset = 0
 
@@ -454,7 +475,7 @@ def get_workday_jobs(company):
             elif relative_date and not relative_date[2]:
                 days = int(relative_date[1])
                 posted = (now - timedelta(days=days)).isoformat()
-                if days < MAX_AGE_DAYS:
+                if days < WORKDAY_EARLY_STOP_DAYS:
                     all_old_on_page = False
             elif relative_date and relative_date[2] and int(relative_date[1]) >= MAX_AGE_DAYS:
                 continue
@@ -472,9 +493,12 @@ def get_workday_jobs(company):
             }
 
             multiple_locations = bool(re.fullmatch(r"\d+ locations", job["location"], re.I))
-            if not already_notified(company["name"], job["id"]) and needs_posting_detail(
-                job, location_unknown=multiple_locations
+            if (
+                detail_fetches < WORKDAY_MAX_DETAIL_FETCHES
+                and not already_notified(company["name"], job["id"])
+                and needs_posting_detail(job, location_unknown=multiple_locations)
             ):
+                detail_fetches += 1
                 try:
                     detail = fetch_json(f"{base}{path}")["jobPostingInfo"]
                     locations = [job["location"], detail.get("location") or ""]
