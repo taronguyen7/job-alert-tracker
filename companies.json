@@ -2489,5 +2489,445 @@
     "board": "hl",
     "shard": 1,
     "site": "Lateral"
+  },
+  {
+    "name": "Cytokinetics",
+    "ats": "workday",
+    "board": "cytokinetics",
+    "shard": 1,
+    "site": "Cytokinetics"
+  },
+  {
+    "name": "Corcept Therapeutics",
+    "ats": "greenhouse",
+    "board": "corcepttherapeutics"
+  },
+  {
+    "name": "Jazz Pharmaceuticals",
+    "ats": "workday",
+    "board": "vhr-jazz",
+    "shard": 1,
+    "site": "JazzPharmaceuticals"
+  },
+  {
+    "name": "Modern Health",
+    "ats": "greenhouse",
+    "board": "modernhealth"
+  },
+  {
+    "name": "Carbon Health",
+    "ats": "ashby",
+    "board": "carbonhealth"
+  },
+  {
+    "name": "Commure",
+    "ats": "ashby",
+    "board": "Commure"
+  },
+  {
+    "name": "Innovaccer",
+    "ats": "workable",
+    "board": "innovaccer-analytics"
+  },
+  {
+    "name": "Komodo Health",
+    "ats": "greenhouse",
+    "board": "komodohealth"
+  },
+  {
+    "name": "Abridge",
+    "ats": "ashby",
+    "board": "abridge"
+  },
+  {
+    "name": "Ambience Healthcare",
+    "ats": "ashby",
+    "board": "ambiencehealthcare"
+  },
+  {
+    "name": "Notable",
+    "ats": "ashby",
+    "board": "notable"
+  },
+  {
+    "name": "AKASA",
+    "ats": "ashby",
+    "board": "akasa"
+  },
+  {
+    "name": "Strava",
+    "ats": "ashby",
+    "board": "Strava"
+  },
+  {
+    "name": "Calm",
+    "ats": "greenhouse",
+    "board": "calm"
+  },
+  {
+    "name": "Coursera",
+    "ats": "greenhouse",
+    "board": "coursera"
+  },
+  {
+    "name": "Quizlet",
+    "ats": "ashby",
+    "board": "quizlet-inc"
+  },
+  {
+    "name": "MasterClass",
+    "ats": "greenhouse",
+    "board": "masterclass"
+  },
+  {
+    "name": "Skillz",
+    "ats": "greenhouse",
+    "board": "skillzinc"
+  },
+  {
+    "name": "Pocket Gems",
+    "ats": "greenhouse",
+    "board": "pocketgems"
+  },
+  {
+    "name": "Supercell",
+    "ats": "ashby",
+    "board": "supercell"
+  },
+  {
+    "name": "Wisk Aero",
+    "ats": "workday",
+    "board": "wisk",
+    "shard": 108,
+    "site": "Wisk_Careers"
+  },
+  {
+    "name": "Sentry",
+    "ats": "ashby",
+    "board": "sentry"
+  },
+  {
+    "name": "LaunchDarkly",
+    "ats": "greenhouse",
+    "board": "launchdarkly"
+  },
+  {
+    "name": "Temporal",
+    "ats": "ashby",
+    "board": "temporal"
+  },
+  {
+    "name": "Pulumi",
+    "ats": "greenhouse",
+    "board": "pulumicorporation"
+  },
+  {
+    "name": "Pinecone",
+    "ats": "ashby",
+    "board": "pinecone"
+  },
+  {
+    "name": "Mercor",
+    "ats": "ashby",
+    "board": "mercor"
+  },
+  {
+    "name": "Handshake",
+    "ats": "ashby",
+    "board": "handshake"
+  },
+  {
+    "name": "Sierra",
+    "ats": "ashby",
+    "board": "sierra"
+  },
+  {
+    "name": "Decagon",
+    "ats": "ashby",
+    "board": "decagon"
+  },
+  {
+    "name": "Harvey",
+    "ats": "ashby",
+    "board": "harvey"
+  },
+  {
+    "name": "Pika",
+    "ats": "ashby",
+    "board": "pika"
+  },
+  {
+    "name": "Luma AI",
+    "ats": "ashby",
+    "board": "lumaai"
+  },
+  {
+    "name": "Physical Intelligence",
+    "ats": "ashby",
+    "board": "physicalintelligence"
+  },
+  {
+    "name": "Baseten",
+    "ats": "ashby",
+    "board": "baseten"
+  },
+  {
+    "name": "Fireworks AI",
+    "ats": "ashby",
+    "board": "fireworks"
+  },
+  {
+    "name": "Unstructured",
+    "ats": "ashby",
+    "board": "unstructured"
+  },
+  {
+    "name": "LangChain",
+    "ats": "ashby",
+    "board": "langchain"
+  },
+  {
+    "name": "Orca Security",
+    "ats": "greenhouse",
+    "board": "orcasecurity"
+  },
+  {
+    "name": "Obsidian Security",
+    "ats": "greenhouse",
+    "board": "obsidiansecurity"
+  },
+  {
+    "name": "Material Security",
+    "ats": "ashby",
+    "board": "materialsecurity"
+  },
+  {
+    "name": "Uniphore",
+    "ats": "workday",
+    "board": "uniphore",
+    "shard": 503,
+    "site": "Uniphore"
+  },
+  {
+    "name": "Observe.AI",
+    "ats": "greenhouse",
+    "board": "observeai"
+  },
+  {
+    "name": "LeanData",
+    "ats": "ashby",
+    "board": "leandata"
+  },
+  {
+    "name": "Algolia",
+    "ats": "greenhouse",
+    "board": "algolia"
+  },
+  {
+    "name": "Contentful",
+    "ats": "greenhouse",
+    "board": "contentful"
+  },
+  {
+    "name": "Contentstack",
+    "ats": "greenhouse",
+    "board": "contentstack"
+  },
+  {
+    "name": "Sanity",
+    "ats": "ashby",
+    "board": "Sanity"
+  },
+  {
+    "name": "Replit",
+    "ats": "ashby",
+    "board": "replit"
+  },
+  {
+    "name": "Stytch",
+    "ats": "ashby",
+    "board": "stytch"
+  },
+  {
+    "name": "WorkOS",
+    "ats": "ashby",
+    "board": "workos"
+  },
+  {
+    "name": "Clerk",
+    "ats": "ashby",
+    "board": "clerk"
+  },
+  {
+    "name": "Supabase",
+    "ats": "ashby",
+    "board": "supabase"
+  },
+  {
+    "name": "Neon",
+    "ats": "ashby",
+    "board": "Neon"
+  },
+  {
+    "name": "MotherDuck",
+    "ats": "ashby",
+    "board": "MotherDuck"
+  },
+  {
+    "name": "ClickHouse",
+    "ats": "ashby",
+    "board": "clickhouse"
+  },
+  {
+    "name": "Astronomer",
+    "ats": "ashby",
+    "board": "astronomer"
+  },
+  {
+    "name": "Dagster Labs",
+    "ats": "greenhouse",
+    "board": "dagsterlabs"
+  },
+  {
+    "name": "Prefect",
+    "ats": "ashby",
+    "board": "prefect"
+  },
+  {
+    "name": "Sardine",
+    "ats": "ashby",
+    "board": "sardine"
+  },
+  {
+    "name": "Socure",
+    "ats": "ashby",
+    "board": "socure"
+  },
+  {
+    "name": "SentiLink",
+    "ats": "ashby",
+    "board": "sentilink"
+  },
+  {
+    "name": "Method Financial",
+    "ats": "ashby",
+    "board": "method"
+  },
+  {
+    "name": "Cardless",
+    "ats": "ashby",
+    "board": "cardless"
+  },
+  {
+    "name": "Lithic",
+    "ats": "greenhouse",
+    "board": "lithic"
+  },
+  {
+    "name": "Synctera",
+    "ats": "ashby",
+    "board": "synctera"
+  },
+  {
+    "name": "Treasury Prime",
+    "ats": "greenhouse",
+    "board": "treasuryprime"
+  },
+  {
+    "name": "Unit",
+    "ats": "ashby",
+    "board": "unit"
+  },
+  {
+    "name": "Increase",
+    "ats": "ashby",
+    "board": "increase-technologies"
+  },
+  {
+    "name": "PayNearMe",
+    "ats": "greenhouse",
+    "board": "paynearmeinc"
+  },
+  {
+    "name": "Paystand",
+    "ats": "greenhouse",
+    "board": "paystand"
+  },
+  {
+    "name": "Trolley",
+    "ats": "greenhouse",
+    "board": "trolley"
+  },
+  {
+    "name": "Kikoff",
+    "ats": "greenhouse",
+    "board": "kikoff"
+  },
+  {
+    "name": "Nova Credit",
+    "ats": "greenhouse",
+    "board": "novacredit"
+  },
+  {
+    "name": "Human Interest",
+    "ats": "greenhouse",
+    "board": "humaninterest"
+  },
+  {
+    "name": "Capitalize",
+    "ats": "ashby",
+    "board": "capitalize"
+  },
+  {
+    "name": "EquityZen",
+    "ats": "greenhouse",
+    "board": "equityzen"
+  },
+  {
+    "name": "AngelList",
+    "ats": "lever",
+    "board": "angellist"
+  },
+  {
+    "name": "Juniper Square",
+    "ats": "ashby",
+    "board": "junipersquare"
+  },
+  {
+    "name": "Addepar",
+    "ats": "greenhouse",
+    "board": "addepar1"
+  },
+  {
+    "name": "Anrok",
+    "ats": "ashby",
+    "board": "anrok"
+  },
+  {
+    "name": "Metronome",
+    "ats": "greenhouse",
+    "board": "metronome"
+  },
+  {
+    "name": "Orb",
+    "ats": "ashby",
+    "board": "orb"
+  },
+  {
+    "name": "Togetherwork",
+    "ats": "greenhouse",
+    "board": "twtalentcommunity"
+  },
+  {
+    "name": "Cohesity",
+    "ats": "workday",
+    "board": "cohesity",
+    "shard": 5,
+    "site": "Cohesity_Careers"
+  },
+  {
+    "name": "Sandisk",
+    "ats": "smartrecruiters",
+    "board": "Sandisk"
   }
 ]
