@@ -2360,8 +2360,8 @@
   },
   {
     "name": "Hatch",
-    "ats": "ashby",
-    "board": "hatch"
+    "ats": "greenhouse",
+    "board": "hatchcareers"
   },
   {
     "name": "Verkada",
@@ -2929,5 +2929,108 @@
     "name": "Sandisk",
     "ats": "smartrecruiters",
     "board": "Sandisk"
+  },
+  {
+    "name": "Fiddler AI",
+    "ats": "ashby",
+    "board": "fiddler-ai"
+  },
+  {
+    "name": "Docker",
+    "ats": "ashby",
+    "board": "docker"
+  },
+  {
+    "name": "West Monroe",
+    "ats": "greenhouse",
+    "board": "westmonroe4"
+  },
+  {
+    "name": "Sensor Tower",
+    "ats": "ashby",
+    "board": "sensor-tower"
+  },
+  {
+    "name": "RingCentral",
+    "ats": "workday",
+    "board": "ringcentral",
+    "shard": 1,
+    "site": "RingCentral_Careers"
+  },
+  {
+    "name": "LiveRamp",
+    "ats": "ashby",
+    "board": "liveramp-inc"
+  },
+  {
+    "name": "AppLovin",
+    "ats": "greenhouse",
+    "board": "applovin"
+  },
+  {
+    "name": "Cahill Contractors",
+    "ats": "greenhouse",
+    "board": "cahillcontractors"
+  },
+  {
+    "name": "Airbnb",
+    "ats": "greenhouse",
+    "board": "airbnb"
+  },
+  {
+    "name": "Roku",
+    "ats": "greenhouse",
+    "board": "roku"
+  },
+  {
+    "name": "Spotify",
+    "ats": "lever",
+    "board": "spotify"
+  },
+  {
+    "name": "Crowe",
+    "ats": "workday",
+    "board": "crowe",
+    "shard": 12,
+    "site": "External_Careers"
+  },
+  {
+    "name": "Zynga",
+    "ats": "greenhouse",
+    "board": "zyngacareers"
+  },
+  {
+    "name": "Logitech",
+    "ats": "workday",
+    "board": "logitech",
+    "shard": 5,
+    "site": "Logitech"
+  },
+  {
+    "name": "Alteryx",
+    "ats": "workday",
+    "board": "alteryx",
+    "shard": 108,
+    "site": "AlteryxCareers"
+  },
+  {
+    "name": "Stanford Childrens Health",
+    "ats": "smartrecruiters",
+    "board": "StanfordMedicineChildrensHealth"
+  },
+  {
+    "name": "Instabase",
+    "ats": "greenhouse",
+    "board": "superapp"
+  },
+  {
+    "name": "Liftoff",
+    "ats": "greenhouse",
+    "board": "liftoff"
+  },
+  {
+    "name": "QuinStreet",
+    "ats": "greenhouse",
+    "board": "quinstreet"
   }
 ]
