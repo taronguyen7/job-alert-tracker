@@ -2274,5 +2274,220 @@
     "board": "fifththird",
     "shard": 5,
     "site": "53careers"
+  },
+  {
+    "name": "GlobalFoundries",
+    "ats": "workday",
+    "board": "globalfoundries",
+    "shard": 1,
+    "site": "External"
+  },
+  {
+    "name": "Amplify",
+    "ats": "ashby",
+    "board": "amplify"
+  },
+  {
+    "name": "Ankura",
+    "ats": "workday",
+    "board": "ankura",
+    "shard": 5,
+    "site": "Ankura"
+  },
+  {
+    "name": "Stryker",
+    "ats": "workday",
+    "board": "stryker",
+    "shard": 1,
+    "site": "StrykerCareers"
+  },
+  {
+    "name": "Candid Health",
+    "ats": "ashby",
+    "board": "candidhealth"
+  },
+  {
+    "name": "Flagright",
+    "ats": "ashby",
+    "board": "flagright.com"
+  },
+  {
+    "name": "Etched",
+    "ats": "ashby",
+    "board": "etched"
+  },
+  {
+    "name": "Uplane",
+    "ats": "ashby",
+    "board": "uplane"
+  },
+  {
+    "name": "Instawork",
+    "ats": "greenhouse",
+    "board": "instawork"
+  },
+  {
+    "name": "Newmark",
+    "ats": "oracle",
+    "host": "hdow.fa.us6.oraclecloud.com",
+    "site": "CX_1001"
+  },
+  {
+    "name": "SageSure",
+    "ats": "greenhouse",
+    "board": "sagesure"
+  },
+  {
+    "name": "Valerie Health",
+    "ats": "ashby",
+    "board": "valeriehealth"
+  },
+  {
+    "name": "IXL Learning",
+    "ats": "greenhouse",
+    "board": "ixllearning"
+  },
+  {
+    "name": "Stanford University",
+    "ats": "oracle",
+    "host": "careersearch.stanford.edu",
+    "site": "stanford"
+  },
+  {
+    "name": "Quince",
+    "ats": "greenhouse",
+    "board": "quince"
+  },
+  {
+    "name": "Hatch",
+    "ats": "ashby",
+    "board": "hatch"
+  },
+  {
+    "name": "Verkada",
+    "ats": "greenhouse",
+    "board": "verkada"
+  },
+  {
+    "name": "IQVIA",
+    "ats": "workday",
+    "board": "iqvia",
+    "shard": 1,
+    "site": "IQVIA"
+  },
+  {
+    "name": "Veeva Systems",
+    "ats": "lever",
+    "board": "veeva"
+  },
+  {
+    "name": "Federal Home Loan Bank of San Francisco",
+    "ats": "workday",
+    "board": "fhlbsf",
+    "shard": 5,
+    "site": "FHLBSF"
+  },
+  {
+    "name": "Byte",
+    "ats": "workable",
+    "board": "bytetechnology"
+  },
+  {
+    "name": "Blue State",
+    "ats": "greenhouse",
+    "board": "bluestatedigital"
+  },
+  {
+    "name": "Specialized Bicycle Components",
+    "ats": "workday",
+    "board": "specialized",
+    "shard": 5,
+    "site": "Specialized_External_Career_Site"
+  },
+  {
+    "name": "Troutman Pepper Locke",
+    "ats": "workday",
+    "board": "troutman",
+    "shard": 5,
+    "site": "TPRecruit1"
+  },
+  {
+    "name": "Pivotal",
+    "ats": "ashby",
+    "board": "pivotal"
+  },
+  {
+    "name": "SpaceX",
+    "ats": "greenhouse",
+    "board": "spacex"
+  },
+  {
+    "name": "Picnic",
+    "ats": "greenhouse",
+    "board": "teampicnic"
+  },
+  {
+    "name": "Forefront",
+    "ats": "workable",
+    "board": "forefront"
+  },
+  {
+    "name": "Lunar",
+    "ats": "ashby",
+    "board": "lunar"
+  },
+  {
+    "name": "WSP",
+    "ats": "oracle",
+    "host": "emit.fa.ca3.oraclecloud.com",
+    "site": "CX_2001"
+  },
+  {
+    "name": "Turo",
+    "ats": "workday",
+    "board": "turo",
+    "shard": 12,
+    "site": "Turo_careers"
+  },
+  {
+    "name": "Turner & Townsend",
+    "ats": "smartrecruiters",
+    "board": "turnertownsend"
+  },
+  {
+    "name": "Crusoe",
+    "ats": "ashby",
+    "board": "crusoe"
+  },
+  {
+    "name": "UL Solutions",
+    "ats": "oracle",
+    "host": "fa-eups-saasfaprod1.fa.ocs.oraclecloud.com",
+    "site": "ULSolutionsCareers"
+  },
+  {
+    "name": "Column",
+    "ats": "ashby",
+    "board": "column"
+  },
+  {
+    "name": "Goodwin Procter",
+    "ats": "workday",
+    "board": "goodwinprocter",
+    "shard": 5,
+    "site": "external_careers"
+  },
+  {
+    "name": "onsemi",
+    "ats": "oracle",
+    "host": "hctz.fa.us2.oraclecloud.com",
+    "site": "CX_1001"
+  },
+  {
+    "name": "Houlihan Lokey",
+    "ats": "workday",
+    "board": "hl",
+    "shard": 1,
+    "site": "Lateral"
   }
 ]
